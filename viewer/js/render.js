@@ -9,29 +9,65 @@
 // Today: the generated test pattern. Later (NDI input): a frame of the composition,
 // sampled at the slice Input Selection — no change needed in the compositor.
 
+import { cutMaskCanvas } from './cutmask.js';
 import {
   tileInfo, surfacePalette, sliceDims, getSurface, slicesOfOutput, slicesOfSurface, sliceName, PROJ_PATTERNS,
   mix, shade, hueShift, rgba, clamp, toNum, physicalSize, formatFooter,
-  dataChain, powerChain, portLabels, PORT_COLORS, effStyle, portHeadroom, circuitStarts, circuitNumbers, circuitPhase, chainGraph,
-  COMP_PATTERNS, formatSurfaceText, liveSourceOf, gradExtent, gradGeometry, gradT, gradColor, gradStops, gradLineStops, surfaceToComp, slotLogo, COLOR_PRESETS, hexToRgb
+  dataChain, powerChain, frameOf, portLabels, portProcColor, PORT_COLORS, effStyle, portHeadroom, circuitStarts, circuitNumbers, circuitPhase, circuitMultiTag, chainGraph,
+  COMP_PATTERNS, formatSurfaceText, jointLabelName, jointCabGrid, jointSiblings, liveSourceOf, surfaceMeters, gradExtent, gradGeometry, gradT, gradColor, gradStops, gradLineStops, surfaceToComp, compScale, compSize, slotLogo, COLOR_PRESETS, hexToRgb, CAB_SHAPES
 } from './model.js';
 
 const MAX_SIDE = 16384;
 const M_clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 import { surfaceWorld } from './geometry.js';
+import { drawFx, FX_TYPES, FX_EGGS, FX_SCREEN_ONLY } from './animfx.js';
 const MAX_AREA = 120e6;
 
 /** Piece of a screen split by « Séparer en écran indépendant »: the test pattern continues over the original screen. */
-export function jointOf(s) {
+export function jointOf(s, p) {
   const j = s && s.joint;
   if (!j || j.on === false || !(j.w > 0) || !(j.h > 0)) return null;
-  return { ox: +j.x || 0, oy: +j.y || 0, W0: +j.w, H0: +j.h, name: j.name || s.name };
+  return { ox: +j.x || 0, oy: +j.y || 0, W0: +j.w, H0: +j.h, name: p ? jointLabelName(p, s) : j.name || s.name };
 }
 
 export function compBox(s) {
   const r = ((s.comp.rot % 360) + 360) % 360;
   const swap = r === 90 || r === 270;
-  return { x: s.comp.x, y: s.comp.y, w: swap ? s.h : s.w, h: swap ? s.w : s.h, rot: r };
+  const c = compSize(s);                      // v1.50.316: composition px (real proportions for non-square LED pixels)
+  return { x: s.comp.x, y: s.comp.y, w: swap ? c.h : c.w, h: swap ? c.w : c.h, rot: r };
+}
+/**
+ * v1.50.316: the screen as drawn in the COMPOSITION — same screen at its composition size (square pixels), cabinets,
+ * joint and panel scaled with it, so its pattern, circle, grid and label are drawn natively there (no stretched text).
+ * _led keeps the LED resolution for the label. The screen itself when its pixels are square.
+ */
+export function compProxy(s) {
+  const { sx, sy } = compScale(s);
+  if (sx === 1 && sy === 1) return s;
+  const c = compSize(s), t = s.tile || {};
+  const q = { ...s, w: c.w, h: c.h, _led: { w: s.w, h: s.h }, _cacheId: s.id + '#comp', comp: { ...s.comp, sx: 1, sy: 1 } };
+  if (t.mode !== 'count' && t.mode !== 'none') q.tile = { ...t, tw: (+t.tw || 128) * sx, th: (+t.th || 128) * sy };
+  if (s.panel) q.panel = { ...s.panel, pxW: s.panel.pxW * sx, pxH: s.panel.pxH * sy };
+  if (s.joint) q.joint = { ...s.joint, x: (+s.joint.x || 0) * sx, y: (+s.joint.y || 0) * sy, w: (+s.joint.w || s.w) * sx, h: (+s.joint.h || s.h) * sy };
+  return q;
+}
+
+/**
+ * « Image de la composition » pattern (v1.50.143): the app's test image, in composition pixels ({ img, w, h } or null),
+ * and a key that changes with it. The screen shows the part of the image under its place in the composition.
+ */
+export const COMP_IMAGE = { get: null, key: null };
+function drawCompImage(ctx, s, p) {
+  const f = COMP_IMAGE.get ? COMP_IMAGE.get(p) : null; if (!f || !f.img) return false;
+  const c = p.composition, b = compBox(s), sx = f.w / c.w, sy = f.h / c.h;
+  ctx.save();
+  ctx.fillStyle = '#000'; ctx.fillRect(0, 0, s.w, s.h);
+  const cs = compScale(s);
+  ctx.translate(s.w / 2, s.h / 2); ctx.scale(1 / cs.sx, 1 / cs.sy); if (s.comp.flip) ctx.scale(-1, 1); ctx.rotate(-b.rot * Math.PI / 180); ctx.translate(-(b.x + b.w / 2), -(b.y + b.h / 2));
+  ctx.imageSmoothingEnabled = !(sx === 1 && sy === 1 && cs.sx === 1 && cs.sy === 1);
+  ctx.drawImage(f.img, 0, 0, f.w, f.h, 0, 0, c.w, c.h);
+  ctx.restore();
+  return true;
 }
 
 export class Renderer {
@@ -133,17 +169,29 @@ export class Renderer {
     const l = liveSourceOf(p, s);
     if (!l) return null;
     const src = this.liveProvider(l.key);
-    return src ? { ...src, mode: l.mode } : null;
+    return src ? { ...src, mode: l.mode, feed: l.feed || null } : null;
   }
   /** Draw a live picture in surface space (0..w, 0..h): own source stretched, or the screen's Input Selection of the composition input. */
   drawLiveInSurface(ctx, p, s, lv) {
     ctx.save();
     ctx.imageSmoothingEnabled = true;
     if (lv.mode === 'full') ctx.drawImage(lv.img, 0, 0, s.w, s.h);
-    else {
-      const r = ((s.comp.rot % 360) + 360) % 360, sw = r === 90 || r === 270;
+    else if (lv.mode === 'feed' && lv.feed) {         // feed mapping (v1.50.159): the zone of the media, scaled onto the screen
+      const f = lv.feed, r = ((f.rot % 360) + 360) % 360, sw = r === 90 || r === 270;
       const bw = sw ? s.h : s.w, bh = sw ? s.w : s.h;
+      const iw = lv.img.videoWidth || lv.img.naturalWidth || lv.img.width || f.mw, ih = lv.img.videoHeight || lv.img.naturalHeight || lv.img.height || f.mh;
       ctx.translate(s.w / 2, s.h / 2);
+      if (f.flip) ctx.scale(-1, 1);
+      ctx.rotate(-r * Math.PI / 180);
+      ctx.scale(bw / f.w, bh / f.h);
+      ctx.translate(-(f.x + f.w / 2), -(f.y + f.h / 2));
+      ctx.drawImage(lv.img, 0, 0, iw, ih, 0, 0, f.mw, f.mh);     // a proxy is smaller than the media: drawn at the media's size
+    } else {
+      const r = ((s.comp.rot % 360) + 360) % 360, sw = r === 90 || r === 270;
+      const cs = compScale(s), cz = compSize(s);
+      const bw = sw ? cz.h : cz.w, bh = sw ? cz.w : cz.h;
+      ctx.translate(s.w / 2, s.h / 2);
+      ctx.scale(1 / cs.sx, 1 / cs.sy);              // v1.50.316: composition px -> LED px (squashed for open cabinets)
       if (s.comp.flip) ctx.scale(-1, 1);
       ctx.rotate(-r * Math.PI / 180);
       ctx.translate(-(s.comp.x + bw / 2), -(s.comp.y + bh / 2));
@@ -160,9 +208,10 @@ export class Renderer {
     const styleKey = { ...st, anim: null, info: null, infoScale: null, infoColor: null, infoBg: null, footer: null, footerTemplate: null, footerScale: null, footerColor: null, footerCorner: null, footerLogo: null, footerLogoId: null };
     const chainKey = (st.cabling || st.powerPath || st.numbering === 'port') ? [s.data, s.power, p.processor, p.power, p.cabling, portLabels(p, s), st.powerPath ? circuitNumbers(p, s).map((x) => x.n) : 0] : null;
     const compKey = COMP_PATTERNS.includes(s.pattern) ? [p.gradient, s.comp, gradExtent(p)] : null;
-    const projKey = PROJ_PATTERNS.includes(s.pattern) ? projZonesKey(p, s) : null;   // projector rasters / blends drawn on the pattern
-    const key = JSON.stringify([s.name, s.w, s.h, s.tile, s.pitch, s.pattern, s.colors, s.virtual, s.joint || null, { ...styleKey, logoSlots: null }, chainKey, compKey, projKey]);
-    const hit = this.cache.get(s.id);
+    const projKey = PROJ_PATTERNS.includes(s.pattern) ? projZonesKey(p, s) : s.pattern === 'compimg' ? [COMP_IMAGE.key ? COMP_IMAGE.key(p) : '', p.composition.w, p.composition.h, s.comp] : null;   // projector rasters / blends drawn on the pattern
+    const key = JSON.stringify([s.name, s.w, s.h, s.tile, s.pitch, s.pattern, s.colors, s.virtual, s.shapes || null, s.joint || null, s.joint ? jointSiblings(p, s).map((x) => [x.name, x.w, x.h, x.tile, x.joint]) : null, { ...styleKey, logoSlots: null }, chainKey, compKey, projKey, s.cut ? [s.cut.w, s.cut.h, s.cut.rows.length, s.cut.name, s.cut.at] : null]);
+    const cid = s._cacheId || s.id;               // v1.50.316: the composition copy of a screen has its own bitmap
+    const hit = this.cache.get(cid);
     if (hit && hit.key === key) return hit;
 
     const k = Math.min(1, MAX_SIDE / Math.max(s.w, s.h), Math.sqrt(MAX_AREA / (s.w * s.h)));
@@ -172,8 +221,12 @@ export class Renderer {
     const ctx = canvas.getContext('2d');
     ctx.setTransform(k, 0, 0, k, 0, 0);
     drawSurface(ctx, s, st, null, p);
+    if (s.cut) {                                                       // screen cut to the shape of an image: outside = nothing
+      const mk = cutMaskCanvas(s.cut, cw, ch);
+      if (mk) { ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = 'destination-in'; ctx.drawImage(mk, 0, 0); ctx.globalCompositeOperation = 'source-over'; }
+    }
     const entry = { key, canvas, k };
-    this.cache.set(s.id, entry);
+    this.cache.set(cid, entry);
     return entry;
   }
 
@@ -207,18 +260,20 @@ export class Renderer {
       ctx.scale(d.ow / src.sw, d.oh / src.sh);                 // scaled slice (output size ≠ input selection)
       ctx.beginPath(); ctx.rect(-src.sw / 2, -src.sh / 2, src.sw, src.sh); ctx.clip();
       const lv = this.liveOf(p, src.surface, opts);
+      // v1.50.307 mediaOnly (export of a programme): the media alone — black where a screen gets nothing, no pattern / labels
+      if (opts.mediaOnly && !lv) { ctx.restore(); continue; }
       if (!lv) ctx.drawImage(src.img, src.sx * src.k, src.sy * src.k, src.sw * src.k, src.sh * src.k, -src.sw / 2, -src.sh / 2, src.sw, src.sh);
       // surface space, origin at the surface (0,0)
       ctx.translate(-src.sw / 2 - src.sx, -src.sh / 2 - src.sy);
       if (lv) this.drawLiveInSurface(ctx, p, src.surface, lv);
       const box = ss.labelPerSlice ? { x: src.sx, y: src.sy, w: src.sw, h: src.sh } : { x: 0, y: 0, w: src.surface.w, h: src.surface.h };
-      if (!lv || (p.stage.video && p.stage.video.overlay)) this.decorate(ctx, src.surface, ss, box, t, p);
-      const bmode = opts.blend || (opts.live ? (st.blendView || 'zones') : 'off');
+      if (!opts.mediaOnly && (!lv || (p.stage.video && p.stage.video.overlay))) this.decorate(ctx, src.surface, ss, box, t, p);
+      const bmode = opts.mediaOnly ? 'off' : opts.blend || (opts.live ? (st.blendView || 'zones') : 'off');
       if (bmode !== 'off' && sl.blend && (sl.blend.l || sl.blend.r || sl.blend.t || sl.blend.b)) drawBlend(ctx, sl.blend, src.sx, src.sy, src.sw, src.sh, bmode);
       ctx.restore();
     }
 
-    if (st.info) {
+    if (st.info && !opts.mediaOnly) {
       for (const sl of slices) {
         const s = getSurface(p, sl.surfaceId);
         if (!s || s.visible === false) continue;
@@ -226,7 +281,7 @@ export class Renderer {
       }
     }
 
-    const outLogo = out.logo && out.logo.show && !this.brandLock ? this.logoById(p, out.logo.id) : null;   // free extra logo: Pro
+    const outLogo = out.logo && out.logo.show && !this.brandLock && !opts.mediaOnly ? this.logoById(p, out.logo.id) : null;   // free extra logo: Pro
     if (outLogo) {
       const img = outLogo;
       const w = Math.max(1, toNum(out.logo.w, 400));
@@ -236,7 +291,7 @@ export class Renderer {
       ctx.imageSmoothingEnabled = !!opts.smooth;
     }
 
-    this.drawFooter(ctx, p, out, st);
+    if (!opts.mediaOnly || this.brandLock) this.drawFooter(ctx, p, out, st);
     ctx.restore();
   }
 
@@ -250,25 +305,27 @@ export class Renderer {
     ctx.fillRect(0, 0, p.composition.w, p.composition.h);
     // composition input: whole frame dimmed, each screen shows its area at full brightness
     const vc = p.stage && p.stage.video && p.stage.video.comp;
-    const compLive = vc && opts.live && this.liveProvider && p.stage.video.show2d !== false ? this.liveProvider(vc.startsWith('ndi:') || vc.startsWith('dev:') ? vc : 'dev:' + vc) : null;
-    if (compLive) { ctx.save(); ctx.globalAlpha = 0.28; ctx.imageSmoothingEnabled = true; ctx.drawImage(compLive.img, 0, 0, p.composition.w, p.composition.h); ctx.restore(); }
+    const compLive = vc && opts.live && this.liveProvider && p.stage.video.show2d !== false ? this.liveProvider(/^(ndi|dev|med):/.test(vc) ? vc : 'dev:' + vc) : null;
+    if (compLive && !opts.mediaOnly) { ctx.save(); ctx.globalAlpha = 0.28; ctx.imageSmoothingEnabled = true; ctx.drawImage(compLive.img, 0, 0, p.composition.w, p.composition.h); ctx.restore(); }
     const overlay = !!(p.stage.video && p.stage.video.overlay);
     for (const s of p.surfaces) {
-      if (s.visible === false || (opts.only && !opts.only.has(s.id))) continue;
+      if (s.visible === false || s.noComp || (opts.only && !opts.only.has(s.id))) continue;   // noComp: not in the active composition
       const lv = this.liveOf(p, s, opts);
+      if (opts.mediaOnly && !lv) continue;
       const b = compBox(s);
+      const q = compProxy(s);                      // v1.50.316: square composition pixels (open cabinets: real proportions)
       ctx.save();
       ctx.translate(b.x + b.w / 2, b.y + b.h / 2);
       ctx.rotate(b.rot * Math.PI / 180);
       if (s.comp.flip) ctx.scale(-1, 1);
-      if (!lv) { const bm = this.surfaceBitmap(p, s); ctx.drawImage(bm.canvas, 0, 0, bm.canvas.width, bm.canvas.height, -s.w / 2, -s.h / 2, s.w, s.h); }
-      ctx.beginPath(); ctx.rect(-s.w / 2, -s.h / 2, s.w, s.h); ctx.clip();
-      ctx.translate(-s.w / 2, -s.h / 2);
-      if (lv) this.drawLiveInSurface(ctx, p, s, lv);
-      if (!lv || overlay) this.decorate(ctx, s, effStyle(p, s), { x: 0, y: 0, w: s.w, h: s.h }, t, p);
+      if (!lv) { const bm = this.surfaceBitmap(p, q); ctx.drawImage(bm.canvas, 0, 0, bm.canvas.width, bm.canvas.height, -q.w / 2, -q.h / 2, q.w, q.h); }
+      ctx.beginPath(); ctx.rect(-q.w / 2, -q.h / 2, q.w, q.h); ctx.clip();
+      ctx.translate(-q.w / 2, -q.h / 2);
+      if (lv) this.drawLiveInSurface(ctx, p, q, lv);
+      if (!opts.mediaOnly && (!lv || overlay)) this.decorate(ctx, q, effStyle(p, s), { x: 0, y: 0, w: q.w, h: q.h }, t, p);
       ctx.restore();
     }
-    if (opts.jumpers !== false) drawJumpers(ctx, p);
+    if (opts.jumpers !== false && !opts.mediaOnly) drawJumpers(ctx, p);
     ctx.restore();
   }
 
@@ -286,15 +343,18 @@ export class Renderer {
 
   /** Label + logos + animation, in surface space. box = area the label/logos are placed in. */
   decorate(ctx, s, st, box, t, p) {
-    const J = jointOf(s);
+    const J = jointOf(s, p);
     if (J && box && box.x === 0 && box.y === 0 && box.w === s.w && box.h === s.h) {   // split piece: label / logos / texts of the original screen
-      // label per slice (default): one label per piece, with the original screen's name and size, like the slices of the
-      // undivided screen; otherwise one label / logo set for the whole original screen, clipped to this piece
-      if (!st.labelPerSlice) box = { x: -J.ox, y: -J.oy, w: J.W0, h: J.H0 };
+      // label per slice (default): one label per piece, with the original screen's name and the piece's size; otherwise
+      // one label / logo set for the whole original screen (its size), clipped to this piece
+      // sizes: a label per piece shows the piece's own size (pixels and metres); one label for the whole screen, the whole size
+      const perSl = st.labelPerSlice && !s.mix;        // v1.50.208: sections of a screen with several models: one label for the whole screen
+      if (!perSl) box = { x: -J.ox, y: -J.oy, w: J.W0, h: J.H0 };
+      const ls = perSl ? { ...s, name: J.name } : { ...s, name: J.name, w: J.W0, h: J.H0, ...(s._led ? { _led: { w: Math.round(J.W0 * s._led.w / s.w), h: Math.round(J.H0 * s._led.h / s.h) } } : {}) };
       ctx.save(); ctx.beginPath(); ctx.rect(0, 0, s.w, s.h); ctx.clip();
-      drawLabel(ctx, { ...s, name: J.name, w: J.W0, h: J.H0 }, st, box);
+      drawLabel(ctx, ls, st, box);
       if (p && Array.isArray(st.logoSlots)) for (const slot of st.logoSlots) { const img = this.slotImage(p, slot); if (img) drawLogoSlot(ctx, img, slot, box); }
-      if (Array.isArray(st.textSlots)) for (const slot of st.textSlots) drawTextSlot(ctx, formatSurfaceText(slot.text, p, { ...s, name: J.name, w: J.W0, h: J.H0 }), slot, box, st);
+      if (Array.isArray(st.textSlots)) for (const slot of st.textSlots) drawTextSlot(ctx, formatSurfaceText(slot.text, p, ls), slot, box, st);
       ctx.restore();
       if (st.anim && st.anim.enabled) drawAnim(ctx, s, st, t, p);
       return;
@@ -493,9 +553,11 @@ function drawSmoothTiles(ctx, s, p, pal, ti, xs, ys, virt) {
     if (smooth) {
       // fill in composition space: the canvas gradient is defined with comp coordinates
       const rr = ((s.comp.rot % 360) + 360) % 360, sw = rr === 90 || rr === 270;
-      const bw = sw ? s.h : s.w, bh = sw ? s.w : s.h;
+      const cs = compScale(s), cz = compSize(s);
+      const bw = sw ? cz.h : cz.w, bh = sw ? cz.w : cz.h;
       ctx.save();
       ctx.translate(W / 2, H / 2);
+      ctx.scale(1 / cs.sx, 1 / cs.sy);
       if (s.comp.flip) ctx.scale(-1, 1);
       ctx.rotate(-rr * Math.PI / 180);
       ctx.translate(-(s.comp.x + bw / 2), -(s.comp.y + bh / 2));
@@ -544,10 +606,31 @@ function drawSmoothTiles(ctx, s, p, pal, ti, xs, ys, virt) {
   ctx.restore();
 }
 
-/** Draw a full surface pattern in its own pixel space (0..w, 0..h). */
+/** Draw a full surface pattern in its own pixel space (0..w, 0..h); custom cabinet shapes (v1.50.234): pixels outside
+ *  the shape black (the cabinet keeps its resolution on the output), thin outline of the shape. */
 export function drawSurface(ctx, s, st, logoImg, p) {
+  drawSurfaceBase(ctx, s, st, logoImg, p);
+  if (s.kind === 'proj' || !s.shapes) return;
+  const keys = Object.keys(s.shapes); if (!keys.length) return;
+  const ti = tileInfo(s), virt = new Set(s.virtual || []);
+  ctx.save();
+  for (const k of keys) {
+    const sh = CAB_SHAPES[s.shapes[k]]; if (!sh || virt.has(k)) continue;
+    const [c, r] = k.split(',').map(Number); if (c >= ti.cols || r >= ti.rows) continue;
+    const x0 = Math.round(c * ti.tw), y0 = Math.round(r * ti.th), x1 = Math.min(s.w, Math.round((c + 1) * ti.tw)), y1 = Math.min(s.h, Math.round((r + 1) * ti.th));
+    const w = x1 - x0, hh = y1 - y0;
+    ctx.beginPath(); ctx.rect(x0, y0, w, hh);
+    sh.pts.forEach(([u, v], i) => (i ? ctx.lineTo(x0 + u * w, y0 + v * hh) : ctx.moveTo(x0 + u * w, y0 + v * hh))); ctx.closePath();
+    ctx.fillStyle = '#000'; ctx.fill('evenodd');
+    ctx.beginPath(); sh.pts.forEach(([u, v], i) => (i ? ctx.lineTo(x0 + u * w, y0 + v * hh) : ctx.moveTo(x0 + u * w, y0 + v * hh))); ctx.closePath();
+    ctx.strokeStyle = 'rgba(255,255,255,0.55)'; ctx.lineWidth = Math.max(1, Math.min(w, hh) / 120); ctx.stroke();
+  }
+  ctx.restore();
+}
+function drawSurfaceBase(ctx, s, st, logoImg, p) {
   if (st.mapOff && PROJ_PATTERNS.includes(s.pattern)) { ctx.fillStyle = '#000'; ctx.fillRect(0, 0, s.w, s.h); return; }   // display layer « Mire » off
   if (PROJ_PATTERNS.includes(s.pattern)) { drawProjPattern(ctx, s, st, p); return; }   // projection screen: alignment patterns
+  if (s.pattern === 'compimg') { if (p && drawCompImage(ctx, s, p)) return; drawSurface(ctx, { ...s, pattern: s.kind === 'proj' ? 'projgrid' : 'checker' }, st, logoImg, p); return; }   // no image yet: the usual pattern
   const W = s.w, H = s.h;
   const ti = tileInfo(s);
   const pal = surfacePalette(s);
@@ -557,9 +640,10 @@ export function drawSurface(ctx, s, st, logoImg, p) {
   for (let r = 0; r <= ti.rows; r++) ys.push(Math.min(H, Math.round(r * ti.th)));
 
   // split piece of a screen: tile colours, numbering and guides continue over the original screen
-  const J = jointOf(s);
-  const oc = J ? Math.round(J.ox / ti.tw) : 0, orr = J ? Math.round(J.oy / ti.th) : 0;
-  const tiG = J ? { ...ti, cols: Math.max(ti.cols, Math.round(J.W0 / ti.tw)), rows: Math.max(ti.rows, Math.round(J.H0 / ti.th)) } : ti;
+  const J = jointOf(s, p);
+  const G = J ? jointCabGrid(p, s) : null;        // v1.50.266: offsets in real cabinets of the other pieces
+  const oc = G ? G.oc : 0, orr = G ? G.or : 0;
+  const tiG = G ? { ...ti, cols: Math.max(ti.cols, G.cols), rows: Math.max(ti.rows, G.rows) } : ti;
   // 1. tiles
   if (st.mapOff) { ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H); }      // display layer « Mire » off: black screen, guides / cabling stay
   else if (s.pattern === 'compgrad' || s.pattern === 'soft') drawSmoothTiles(ctx, s, p, pal, ti, xs, ys, virt);
@@ -657,6 +741,16 @@ export function drawSurface(ctx, s, st, logoImg, p) {
     for (let c = 1; c < ti.cols; c++) { const x = xs[c] + (lw % 2 ? 0.5 : 0); ctx.moveTo(x, 0); ctx.lineTo(x, H); }
     for (let r = 1; r < ti.rows; r++) { const y = ys[r] + (lw % 2 ? 0.5 : 0); ctx.moveTo(0, y); ctx.lineTo(W, y); }
     ctx.stroke();
+    // v1.50.202: pre-cabled frames — their outline drawn heavier than the cabinet joints
+    const fr = frameOf(s);
+    if (fr && (ti.cols > fr.c || ti.rows > fr.r)) {
+      ctx.setLineDash([]); ctx.lineWidth = Math.max(lw * 3, Math.min(ti.tw, ti.th) * 0.035);
+      ctx.strokeStyle = rgba(st.gridColor || '#fff', Math.min(1, (st.gridOpacity ?? 0.55) + 0.3));
+      ctx.beginPath();
+      for (let c = fr.c; c < ti.cols; c += fr.c) { ctx.moveTo(xs[c], 0); ctx.lineTo(xs[c], H); }
+      for (let r = fr.r; r < ti.rows; r += fr.r) { ctx.moveTo(0, ys[r]); ctx.lineTo(W, ys[r]); }
+      ctx.stroke();
+    }
     ctx.restore();
   }
 
@@ -672,10 +766,11 @@ export function drawSurface(ctx, s, st, logoImg, p) {
       ctx.lineWidth = Math.max(1, fs * 0.12);
       const counter = { i: 0 };
       let portMap = null;
-      if (st.numbering === 'port' && p) {
+      if ((st.numbering === 'port' || st.numbering === 'portno') && p) {
         portMap = new Map();
-        const labels = portLabels(p, s);
-        dataChain(s, p.processor).ports.forEach((port, k) => port.forEach((tl, i) => portMap.set(tl.c + ',' + tl.r, `${labels[k] ? labels[k].main : k + 1}.${i + 1 + ((labels[k] && labels[k].off) || 0)}`)));
+        const labels = portLabels(p, s), no = st.numbering === 'portno';
+        // portno (v1.50.199): « #001 » = place of the cabinet on its cable, as NovaLCT (the port name is on the cable tag)
+        dataChain(s, p.processor).ports.forEach((port, k) => port.forEach((tl, i) => { const n = i + 1 + ((labels[k] && labels[k].off) || 0); portMap.set(tl.c + ',' + tl.r, no ? '#' + String(n).padStart(3, '0') : `${labels[k] ? labels[k].main : k + 1}.${n}`); }));
       }
       for (let r = 0; r < ti.rows; r++) for (let c = 0; c < ti.cols; c++) {
         if (virt.has(c + ',' + r)) continue;
@@ -693,17 +788,24 @@ export function drawSurface(ctx, s, st, logoImg, p) {
   ctx.save();
   let gW = W, gH = H, gBase = base;
   if (J) { ctx.beginPath(); ctx.rect(0, 0, W, H); ctx.clip(); ctx.translate(-J.ox, -J.oy); gW = J.W0; gH = J.H0; gBase = Math.min(gW, gH); }
-  drawGuides(ctx, st, ti, gW, gH, gBase, lw);
+  drawGuides(ctx, st, ti, gW, gH, gBase, lw, pxAspect(p, s));
   ctx.restore();
 
   // 7. LED cabling (data + power)
-  if (p && (st.cabling || st.powerPath)) drawChains(ctx, s, st, p, xs, ys, ti);
+  // v1.50.310: the cabling chase shows the order itself — the data cabling map is hidden while it runs (unless kept)
+  const chaseOn = !!(st.anim && st.anim.enabled && st.anim.type === 'chase' && !st.anim.chaseCab);
+  if (p && ((st.cabling && !chaseOn) || st.powerPath)) drawChains(ctx, s, chaseOn ? { ...st, cabling: false } : st, p, xs, ys, ti);
 
   // (centre label is drawn at composite time — per slice or per surface — see drawLabel)
 }
 
 /** Circle, diagonals, axes, concentric circles, border and corner markers of a screen (W × H frame). */
-function drawGuides(ctx, st, ti, W, H, base, lw) {
+/** v1.50.314: width ÷ height of one pixel (open cabinets « 1 line in 2 »: 0.5) — the circles of the pattern are drawn
+ *  as ellipses in pixels so they are round on the LED. 1 for square pixels / unknown cabinets. */
+function pxAspect(p, s) {
+  try { const m = surfaceMeters(p, s); if (m.assumed || !(m.mx > 0 && m.my > 0)) return 1; const a = m.mx / m.my; return Math.abs(a - 1) < 0.02 ? 1 : a; } catch (_) { return 1; }
+}
+function drawGuides(ctx, st, ti, W, H, base, lw, par = 1) {
   if (st.outerCircles) {   // concentric circles from the centre, spaced by one cabinet
     ctx.save();
     ctx.strokeStyle = rgba(st.guideColor || '#FFFFFF', (st.guideOpacity ?? 0.85) * 0.6);
@@ -732,7 +834,11 @@ function drawGuides(ctx, st, ti, W, H, base, lw) {
   if (st.circle) {
     ctx.setLineDash(dash);
     ctx.beginPath();
-    ctx.arc(W / 2, H / 2, Math.max(1, base / 2 * (st.circleSize ?? 0.9) - gw / 2), 0, Math.PI * 2);
+    if (par === 1) ctx.arc(W / 2, H / 2, Math.max(1, base / 2 * (st.circleSize ?? 0.9) - gw / 2), 0, Math.PI * 2);
+    else {   // round on the LED: the frame's real shorter side, then back to pixels on each axis
+      const rr = Math.min(W * par, H) / 2 * (st.circleSize ?? 0.9);
+      ctx.ellipse(W / 2, H / 2, Math.max(1, rr / par - gw / 2), Math.max(1, rr - gw / 2), 0, 0, Math.PI * 2);
+    }
     ctx.stroke();
   }
   if (st.cornerCircles) {
@@ -844,12 +950,18 @@ function drawChains(ctx, s, st, p, xs, ys, ti) {
     ctx.lineTo(mx + Math.cos(a - 2.5) * size, my + Math.sin(a - 2.5) * size);
     ctx.closePath(); ctx.fill();
   };
-  const tag = (x, y, text, color, fs, round) => {
+  const tag = (x, y, text, color, fs, round, ring) => {
     ctx.font = `bold ${fs}px ${fam}`;
     const w = ctx.measureText(text).width + fs * 0.7, h = fs * 1.35;
     ctx.fillStyle = color;
     roundRect(ctx, x - w / 2, y - h / 2, w, h, round ? h / 2 : h * 0.2); ctx.fill();
     ctx.strokeStyle = '#000'; ctx.lineWidth = Math.max(1, fs * 0.08); ctx.stroke();
+    if (ring) {   // processor colour (Project processors): thick outer ring around the port tag
+      const k = Math.max(1.5, fs * 0.22);
+      ctx.save(); ctx.strokeStyle = ring; ctx.lineWidth = k;
+      roundRect(ctx, x - w / 2 - k * 0.8, y - h / 2 - k * 0.8, w + k * 1.6, h + k * 1.6, round ? h / 2 + k : h * 0.2 + k); ctx.stroke();
+      ctx.restore();
+    }
     ctx.fillStyle = '#000'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillText(text, x, y + fs * 0.04);
   };
@@ -893,7 +1005,7 @@ function drawChains(ctx, s, st, p, xs, ys, ti) {
         if (lb.cont) {   // piece of a cable that comes from another screen: outlined port name + where it comes from, at the edge
           ghost(x, y, lb.main, col, fs * 0.9);
           if (lb.fromName) ghost(mx + (x - mx) * 0.15, my + (y - my) * 0.15 + (Math.abs(my - y) < 1 ? -fs * 1.6 : 0), '← ' + short(lb.fromName), col, fs * 0.75);
-        } else tag(x, y, lb.main, col, fs, true);
+        } else tag(x, y, lb.main, col, fs, true, portProcColor(p, lb.g));
         if (st.cablingUsage !== false && !lb.cont) {
           // load of the port: small counter on its line, next to the second cabinet (or under the port tag)
           const pct = Math.round((lb.total || port.length) * tilePx / Math.max(1, portPx) * 100);   // whole cable, all screens
@@ -957,9 +1069,10 @@ function drawChains(ctx, s, st, p, xs, ys, ti) {
       if (st.cablingLabels && cir.length) {
         const [x, y] = cen(cir[0]);
         ctx.setLineDash([]);
-        const ph = circuitPhase(p.power, nb.n, p);
-        if (nb.cont) { ghost(x + off, y + off, 'C' + nb.n + (ph ? ' ' + ph : ''), col, Math.max(7, tmin * 0.17)); if (nb.fromName) ghost(x + off, y + off + Math.max(7, tmin * 0.17) * 1.6, '← ' + short(nb.fromName), col, Math.max(7, tmin * 0.17) * 0.8); }
-        else tag(x + off, y + off, 'C' + nb.n + (ph ? ' ' + ph : ''), col, Math.max(7, tmin * 0.17), false);
+        const ph = circuitPhase(p.power, nb.n, p), mt = circuitMultiTag(p, nb.n);   // v1.50.251: Socapex / multi way next to the line
+        const ctxt = 'C' + nb.n + (ph ? ' ' + ph : '') + (mt ? ' · ' + mt : '');
+        if (nb.cont) { ghost(x + off, y + off, ctxt, col, Math.max(7, tmin * 0.17)); if (nb.fromName) ghost(x + off, y + off + Math.max(7, tmin * 0.17) * 1.6, '← ' + short(nb.fromName), col, Math.max(7, tmin * 0.17) * 0.8); }
+        else tag(x + off, y + off, ctxt, col, Math.max(7, tmin * 0.17), false);
         if (nb.next && nb.toName && cir.length) { const [ex2, ey2] = cen(cir[cir.length - 1]); ghost(ex2 + off, ey2 + off + Math.max(7, tmin * 0.17) * 1.6, '→ ' + short(nb.toName), col, Math.max(7, tmin * 0.17) * 0.8); }
         ctx.setLineDash([lw * 3, lw * 2]);
       }
@@ -999,7 +1112,7 @@ function strokedText(ctx, st, text, x, y, fs) {
 }
 
 export function drawLabel(ctx, s, st, box) {
-  if (st.labelShape === 'none' && !st.showName && !st.showSize) return;
+  if (st.labelShape === 'none' && !st.showName && !st.showSize && !st.showPhysical) return;   // v1.50.314: the physical size alone too
   const bx = box || { x: 0, y: 0, w: s.w, h: s.h };
   const W = bx.w, H = bx.h, cx = bx.x + W / 2, cy = bx.y + H / 2;
   const scale = st.labelScale || 1;
@@ -1008,7 +1121,8 @@ export function drawLabel(ctx, s, st, box) {
   const base = Math.min(Math.min(W, H), cap / 0.2);
   const fam = fontStack(st.fontFamily);
   const name = st.showName ? (s.name || '') : '';
-  const size = st.showSize ? (st.sizeFormat !== 'x' ? `W ${s.w}  X  H ${s.h}` : `${s.w} × ${s.h}`) : '';
+  const rw = s._led ? s._led.w : s.w, rh = s._led ? s._led.h : s.h;   // v1.50.316: the LED resolution, also on the composition copy
+  const size = st.showSize ? (st.sizeFormat !== 'x' ? `W ${rw}  X  H ${rh}` : `${rw} × ${rh}`) : '';
   const phys = st.showPhysical ? physicalSize(s) : null;
   const shape = st.labelShape;
 
@@ -1081,8 +1195,9 @@ export function drawLabel(ctx, s, st, box) {
   const maxW = shape === 'rect' ? Math.min(W * 0.76, R * 3.0) : (shape === 'none' ? W * 0.86 : R * 1.55);
   const nameFs = name ? fitFont(ctx, name, R * 0.42, maxW, 'bold', fam) : 0;
   const sizeFs = size ? fitFont(ctx, size, Math.max(6, (nameFs || R * 0.42) * 0.45), maxW, 'bold', fam) : 0;
-  const physFs = phys ? sizeFs * 0.95 : 0;
-  const gap = (nameFs || sizeFs) * 0.18;
+  // v1.50.314: the physical size no longer depends on the resolution being shown
+  const physFs = phys ? (sizeFs ? sizeFs * 0.95 : fitFont(ctx, phys, Math.max(6, (nameFs || R * 0.42) * 0.45), maxW, 'bold', fam)) : 0;
+  const gap = (nameFs || sizeFs || physFs) * 0.18;
   const total = nameFs + (size ? sizeFs + gap : 0) + (phys ? physFs + gap : 0);
   let y = cy - total / 2;
   if (name) { ctx.font = `bold ${nameFs}px ${fam}`; strokedText(ctx, st, name, cx, y + nameFs / 2, nameFs); y += nameFs + gap; }
@@ -1147,28 +1262,72 @@ function stageExtent(list, ax) {
   return lo < hi ? [lo, hi] : [0, 1];
 }
 /** Phase 0..1 of the effect at time t. */
-const animPhase = (a, t) => { const period = 4 / Math.max(0.05, toNum(a.speed, 1)); return (t % period) / period; };
+// v1.50.311: every effect twice as slow as before at the same speed setting (8 s a cycle at 1×)
+const animPhase = (a, t) => { const period = 8 / Math.max(0.05, toNum(a.speed, 1)); return (t % period) / period; };
 
+const STAGE_TYPES = ['scan', 'bar', 'cross', 'sweep'];
 function drawAnim(ctx, s, st, t, p) {
   const a = st.anim;
-  const space = p && (a.space === 'comp' || a.space === 'stage') ? a.space : 'screen';
+  let space = p && (a.space === 'comp' || a.space === 'stage') ? a.space : 'screen';
+  if (FX_SCREEN_ONLY.includes(a.type)) space = 'screen';                  // corners, cabinets, cabling: each screen's frame
+  else if (space === 'stage' && !STAGE_TYPES.includes(a.type)) space = 'comp';   // v1.50.310 effects: flat, run over the composition
+  const info = { name: p && p.name, chain: null };
+  if ((a.type === 'chase' || a.type === 'stack') && p) {
+    try {
+      const ti = tileInfo(s), xs = [], ys = [];
+      for (let c = 0; c <= ti.cols; c++) xs.push(Math.min(s.w, Math.round(c * ti.tw)));
+      for (let r2 = 0; r2 <= ti.rows; r2++) ys.push(Math.min(s.h, Math.round(r2 * ti.th)));
+      info.chain = { ports: a.type === 'chase' ? dataChain(s, p.processor).ports : [], xs, ys };
+    } catch (_) { /* no cabling */ }
+  }
+  // v1.50.311: « empile-dalles » over a group: one board across all the screens of the group (composition pixels),
+  // the cells outside the screens are walls; each screen shows its part of the game
+  if (a.type === 'stack' && a.stackGroup && p && s.group) {
+    const gb = stackGroupBoard(p, s);
+    if (gb) { info.chain = gb; space = 'comp'; }
+  }
   ctx.save();
   if (space === 'stage' && !(s.stage && s.stage.placed)) { /* screen not in the 3D stage: nothing crosses it */ }
-  else if (space === 'stage' && a.type !== 'blink') drawAnimStage(ctx, s, a, t, p);
+  else if (space === 'stage') drawAnimStage(ctx, s, a, t, p);
   else if (space === 'comp') {
     // surface → composition: translate(box centre) · rotate · flip · translate(−w/2, −h/2); draw in composition pixels
     const b = compBox(s), r = b.rot * Math.PI / 180, c = Math.cos(r), sn = Math.sin(r), fx = s.comp.flip ? -1 : 1;
-    const m = new DOMMatrix([c * fx, sn * fx, -sn, c, b.x + b.w / 2, b.y + b.h / 2]).multiply(new DOMMatrix([1, 0, 0, 1, -s.w / 2, -s.h / 2]));
+    const cs = compScale(s);
+    const m = new DOMMatrix([c * fx, sn * fx, -sn, c, b.x + b.w / 2, b.y + b.h / 2]).multiply(new DOMMatrix([cs.sx, 0, 0, cs.sy, 0, 0])).multiply(new DOMMatrix([1, 0, 0, 1, -s.w / 2, -s.h / 2]));
     const inv = m.inverse();
     ctx.transform(inv.a, inv.b, inv.c, inv.d, inv.e, inv.f);
-    drawAnimFlat(ctx, p.composition.w, p.composition.h, a, t);
-  } else drawAnimFlat(ctx, s.w, s.h, a, t);
+    drawAnimFlat(ctx, p.composition.w, p.composition.h, a, t, info);
+  } else drawAnimFlat(ctx, s.w, s.h, a, t, info);
   ctx.restore();
   if (a.counter) drawAnimCounter(ctx, s.w, s.h, a, t);
 }
 
+/** Board of the « empile-dalles » for the group of screen `s`: cabinet grid in composition pixels + mask of the cells
+ *  inside the group's screens (cabinet size of the first screen of the group). Cached on the group's geometry. */
+const groupBoards = new Map();
+function stackGroupBoard(p, s) {
+  const mem = p.surfaces.filter((x) => x.group === s.group && x.comp);
+  if (!mem.length) return null;
+  const boxes = mem.map(compBox), sig = s.group + ':' + boxes.map((b) => [b.x, b.y, b.w, b.h, b.rot].join(',')).join(';');
+  if (groupBoards.has(sig)) return groupBoards.get(sig);
+  let tw = 0, th = 0;
+  try { const ti = tileInfo(mem[0]), b = boxes[0], sw = b.rot === 90 || b.rot === 270; tw = sw ? ti.th : ti.tw; th = sw ? ti.tw : ti.th; } catch (_) { /* no cabinets */ }
+  const x0 = Math.min(...boxes.map((b) => b.x)), y0 = Math.min(...boxes.map((b) => b.y));
+  const x1 = Math.max(...boxes.map((b) => b.x + b.w)), y1 = Math.max(...boxes.map((b) => b.y + b.h));
+  if (!(tw > 0 && th > 0)) { const c = Math.max(8, Math.min(x1 - x0, y1 - y0) / 10); tw = c; th = c; }
+  const cols = Math.max(4, Math.min(80, Math.round((x1 - x0) / tw))), rows = Math.max(4, Math.min(60, Math.round((y1 - y0) / th)));
+  const xs = Array.from({ length: cols + 1 }, (_, i) => Math.round(x0 + i * (x1 - x0) / cols));
+  const ys = Array.from({ length: rows + 1 }, (_, i) => Math.round(y0 + i * (y1 - y0) / rows));
+  const inside = (cx, cy) => boxes.some((b) => cx >= b.x && cx < b.x + b.w && cy >= b.y && cy < b.y + b.h);
+  const mask = Array.from({ length: rows }, (_, y) => Array.from({ length: cols }, (_, x) => inside((xs[x] + xs[x + 1]) / 2, (ys[y] + ys[y + 1]) / 2)));
+  const gb = { ports: [], xs, ys, mask: mask.every((r) => r.every(Boolean)) ? null : mask };
+  groupBoards.set(sig, gb); if (groupBoards.size > 32) groupBoards.delete(groupBoards.keys().next().value);
+  return gb;
+}
+
 /** Effect in a flat frame W × H (a screen or the composition). */
-function drawAnimFlat(ctx, W, H, a, t) {
+function drawAnimFlat(ctx, W, H, a, t, info) {
+  if (FX_TYPES.includes(a.type) || FX_EGGS.includes(a.type)) { drawFx(ctx, W, H, a, t, info); return; }
   const sp = Math.max(0.05, toNum(a.speed, 1));
   const col = a.color || '#fff';
   if (a.type === 'scan') {
@@ -1193,28 +1352,33 @@ function drawAnimFlat(ctx, W, H, a, t) {
     const ph = animPhase(a, t);
     const vert = a.dir === 'tb' || a.dir === 'bt';
     ctx.fillStyle = rgba(col, 0.9);
+    // v1.50.310: one thickness for both bars (from the short side), so the cross keeps the same width on a wide frame
+    const th = Math.max(4, Math.min(W, H) * 0.03 * M_clamp(a.thick ?? 1, 0.2, 5));
     if (!vert || a.type === 'cross') {
-      const bw = Math.max(4, W * 0.012);
-      const x = (a.dir === 'rl') ? W - ph * (W + bw) : ph * (W + bw) - bw;
-      ctx.fillRect(x, 0, bw, H);
+      const x = (a.dir === 'rl') ? W - ph * (W + th) : ph * (W + th) - th;
+      ctx.fillRect(x, 0, th, H);
     }
     if (vert || a.type === 'cross') {
-      const bh = Math.max(4, H * 0.012);
-      const y = (a.dir === 'bt') ? H - ph * (H + bh) : ph * (H + bh) - bh;
-      ctx.fillRect(0, y, W, bh);
+      const y = (a.dir === 'bt') ? H - ph * (H + th) : ph * (H + th) - th;
+      ctx.fillRect(0, y, W, th);
     }
   } else if (a.type === 'sweep') {
-    const ang = (t * sp * Math.PI * 2 / 4) % (Math.PI * 2);
+    const ang = (t * sp * Math.PI * 2 / 8) % (Math.PI * 2);
     const R = Math.hypot(W, H);
     ctx.save();
-    ctx.translate(W / 2, H / 2);
+    // v1.50.310: centre of the radar where the user put it (a.cx, a.cy: 0..1 of the frame; middle by default)
+    const cx = W * M_clamp(a.cx ?? 0.5, 0, 1), cy = H * M_clamp(a.cy ?? 0.5, 0, 1);
+    const R2 = Math.hypot(Math.max(cx, W - cx), Math.max(cy, H - cy)) + 4;
+    ctx.translate(cx, cy);
     ctx.fillStyle = rgba(col, 0.35);
-    ctx.beginPath(); ctx.moveTo(0, 0); ctx.arc(0, 0, R, ang - 0.25, ang); ctx.closePath(); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(0, 0); ctx.arc(0, 0, Math.max(R2, R * 0), ang - 0.25, ang); ctx.closePath(); ctx.fill();
     ctx.strokeStyle = rgba(col, 0.95); ctx.lineWidth = Math.max(2, Math.min(W, H) * 0.006);
-    ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(Math.cos(ang) * R, Math.sin(ang) * R); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(Math.cos(ang) * R2, Math.sin(ang) * R2); ctx.stroke();
+    // the centre point
+    ctx.fillStyle = rgba(col, 0.95); ctx.beginPath(); ctx.arc(0, 0, Math.max(3, Math.min(W, H) * 0.012), 0, Math.PI * 2); ctx.fill();
     ctx.restore();
   } else if (a.type === 'blink') {
-    const on = Math.floor(t * sp * 2) % 2 === 0;
+    const on = Math.floor(t * sp) % 2 === 0;
     const m = Math.min(W, H) * 0.14;
     ctx.fillStyle = col;
     if (on) { ctx.fillRect(0, 0, m, m); ctx.fillRect(W - m, H - m, m, m); }
@@ -1236,16 +1400,18 @@ function drawAnimStage(ctx, s, a, t, p) {
   const bands = [];   // { n: unit normal, tail, lead, solid }
   if (a.type === 'scan' || a.type === 'bar' || a.type === 'cross') {
     const axes = a.type === 'cross' ? [ANIM_AXIS.lr, ANIM_AXIS.tb] : [ANIM_AXIS[a.dir] || ANIM_AXIS.lr];
+    // bars: one thickness in metres for both axes (from the shorter extent) — the cross keeps equal bars
+    const shortL = Math.min(...axes.map((ax) => { const [lo, hi] = stageExtent(list, ax); return hi - lo; }));
     for (const ax of axes) {
       const [lo, hi] = stageExtent(list, ax), L = hi - lo;
-      const bw = a.type === 'scan' ? Math.max(0.05, L * M_clamp(a.width ?? 0.25, 0.02, 1)) : Math.max(0.04, L * 0.012);
+      const bw = a.type === 'scan' ? Math.max(0.05, L * M_clamp(a.width ?? 0.25, 0.02, 1)) : Math.max(0.04, shortL * 0.03 * M_clamp(a.thick ?? 1, 0.2, 5));
       const lead = lo + ph * (L + bw);
       bands.push({ n: ax, tail: lead - bw, lead, solid: a.type !== 'scan' });
     }
   } else if (a.type === 'sweep') {
     const ang = ph * Math.PI * 2;
     const ex = stageExtent(list, ANIM_AXIS.lr), ez = stageExtent(list, ANIM_AXIS.bf);
-    const c = [(ex[0] + ex[1]) / 2, 0, (ez[0] + ez[1]) / 2];
+    const c = [ex[0] + (ex[1] - ex[0]) * M_clamp(a.cx ?? 0.5, 0, 1), 0, ez[0] + (ez[1] - ez[0]) * M_clamp(a.cy ?? 0.5, 0, 1)];
     const n = [Math.cos(ang), 0, Math.sin(ang)];
     const off = dot3(c, n), span = Math.max(ex[1] - ex[0], ez[1] - ez[0]);
     bands.push({ n, tail: off - span * 0.06, lead: off, solid: false });

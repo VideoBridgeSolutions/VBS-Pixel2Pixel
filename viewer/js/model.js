@@ -1,6 +1,7 @@
 // Pixel2Pixel — data model, presets, helpers
 // Shared by the editor and the live output windows.
 import { newSyn, newRack } from './devices.js';
+import { FX_PERIOD } from './animfx.js';
 
 export const APP_VERSION = '1.50.88';
 export const FILE_FORMAT = 1;
@@ -27,11 +28,11 @@ export const COLOR_PRESETS = {
 };
 export const PRESET_NAMES = Object.keys(COLOR_PRESETS);
 
-export const PATTERNS = ['checker', 'checker3', 'rows', 'cols', 'compgrad', 'soft', 'tone', 'outline', 'gradient', 'solid', 'bars', 'grayramp'];
+export const PATTERNS = ['checker', 'checker3', 'rows', 'cols', 'compgrad', 'soft', 'tone', 'outline', 'gradient', 'solid', 'bars', 'grayramp', 'compimg'];
 /** Projection screens: patterns made for projector alignment (no LED cabinets). */
 export const PROJ_PATTERNS = ['projgrid', 'projblend', 'projfocus'];
 /** Patterns offered for a projection screen (projection patterns first, then the ones that make sense without cabinets). */
-export const PROJ_PATTERN_LIST = [...PROJ_PATTERNS, 'gradient', 'grayramp', 'bars', 'solid'];
+export const PROJ_PATTERN_LIST = [...PROJ_PATTERNS, 'compimg', 'gradient', 'grayramp', 'bars', 'solid'];
 const LED_ONLY_PATTERNS = ['checker', 'checker3', 'rows', 'cols', 'compgrad', 'soft', 'tone', 'outline'];
 /** A projection screen keeps a projection pattern: LED-only patterns are replaced once (pmig), later choices are kept. */
 export function projPatternFix(s) {
@@ -102,7 +103,7 @@ export function gradExtent(p) {
   for (const s of p.surfaces) {
     if (s.visible === false) continue;
     const r = ((s.comp.rot % 360) + 360) % 360, sw = r === 90 || r === 270;
-    const w = sw ? s.h : s.w, h = sw ? s.w : s.h;
+    const cz = compSize(s), w = sw ? cz.h : cz.w, h = sw ? cz.w : cz.h;
     x0 = Math.min(x0, s.comp.x); y0 = Math.min(y0, s.comp.y); x1 = Math.max(x1, s.comp.x + w); y1 = Math.max(y1, s.comp.y + h);
   }
   if (!Number.isFinite(x0)) return { x: 0, y: 0, w: p.composition.w, h: p.composition.h };
@@ -139,7 +140,7 @@ export function gradLineStops(g) {
  * share a group. Groups ordered from the axis outwards.
  */
 export function symmetryGroups(surfaces, axis = 'v') {
-  const items = surfaces.map((s) => { const [x, y] = surfaceToComp(s, s.w / 2, s.h / 2); const r = ((s.comp.rot % 360) + 360) % 360, sw = r === 90 || r === 270; return { s, x, y, w: sw ? s.h : s.w, h: sw ? s.w : s.h }; });
+  const items = surfaces.map((s) => { const [x, y] = surfaceToComp(s, s.w / 2, s.h / 2); const r = ((s.comp.rot % 360) + 360) % 360, sw = r === 90 || r === 270; const cz = compSize(s); return { s, x, y, w: sw ? cz.h : cz.w, h: sw ? cz.w : cz.h }; });
   if (!items.length) return [];
   const minX = Math.min(...items.map((i) => i.x - i.w / 2)), maxX = Math.max(...items.map((i) => i.x + i.w / 2));
   const minY = Math.min(...items.map((i) => i.y - i.h / 2)), maxY = Math.max(...items.map((i) => i.y + i.h / 2));
@@ -156,10 +157,79 @@ export function symmetryGroups(surfaces, axis = 'v') {
   return groups.sort((a, b) => a.d - b.d || a.o - b.o).map((g) => g.items);
 }
 /** Surface pixel (local) → composition pixel (Input Selection placement, rotation / mirror). */
+/**
+ * v1.50.316 — composition pixels vs LED pixels. A screen with non-square pixels (open cabinets: 3.9 × 7.8 mm) keeps its
+ * REAL proportions in the composition, in square pixels at its finest pitch: 256 × 64 LED px of 1 × 0.5 m take 256 × 128
+ * composition px. The outputs (and the cabling) stay in LED pixels: the slices squash the picture back. Stored on the
+ * screen's placement (s.comp.sx / sy, recomputed by fixCompScale) so every composition helper reads it without the project.
+ */
+export function pixelRatioOf(s) {
+  const pn = s && s.kind !== 'proj' ? s.panel : null;
+  if (!pn || !(pn.cabW > 0 && pn.cabH > 0 && pn.pxW > 0 && pn.pxH > 0)) return 1;
+  const a = (pn.cabW / pn.pxW) / (pn.cabH / pn.pxH);                // width / height of one LED pixel
+  return Math.abs(a - 1) < 0.02 ? 1 : a;
+}
+export function compScale(s) {
+  const c = s && s.comp; const sx = c && c.sx > 0 ? +c.sx : 1, sy = c && c.sy > 0 ? +c.sy : 1;
+  return { sx, sy };
+}
+/** Size of a screen in the composition (before its rotation): LED px × compScale, rounded. */
+export function compSize(s) { const { sx, sy } = compScale(s); return { w: Math.max(1, Math.round(s.w * sx)), h: Math.max(1, Math.round(s.h * sy)) }; }
+/** Recomputes s.comp.sx / sy of every screen from its cabinet (p.composition.physPx on) — tall pixels stretch the height,
+ *  wide pixels the width. Off (older projects until switched): LED pixels as before. */
+export function fixCompScale(p) {
+  const on = !(p.composition && p.composition.physPx === false);   // v1.50.317: always on (real proportions in the composition)
+  for (const s of p.surfaces || []) {
+    if (!s.comp) continue;
+    const a = on ? pixelRatioOf(s) : 1;
+    if (a === 1) { delete s.comp.sx; delete s.comp.sy; continue; }
+    s.comp.sx = a > 1 ? Math.round(a * 10000) / 10000 : 1;
+    s.comp.sy = a < 1 ? Math.round(1 / a * 10000) / 10000 : 1;
+  }
+}
+/**
+ * v1.50.317: in the OUTPUTS a screen with non-square pixels is sent either in LED pixels (default: picture squashed, one
+ * output pixel per LED pixel) or at its composition size (s.pxMode 'real': slices scaled ×2 in height, like the
+ * composition). Gives the slices of such screens their scaled output size when they have none.
+ */
+export function applyOutPxMode(p) {
+  for (const s of p.surfaces || []) {
+    if (s.pxMode !== 'real') continue;
+    const { sx, sy } = compScale(s); if (sx === 1 && sy === 1) continue;
+    for (const sl of p.slices || []) if (sl.surfaceId === s.id && !(sl.ow > 0 || sl.oh > 0)) { sl.ow = Math.round(sl.src.w * sx); sl.oh = Math.round(sl.src.h * sy); }
+  }
+}
+/** v1.50.317: screens that overlap in the composition after growing are pushed down (from the top), the composition grows. */
+export function pushApartComp(p) {
+  const box = (s) => { const r = ((s.comp.rot % 360) + 360) % 360, sw = r === 90 || r === 270, c = compSize(s); return { x: s.comp.x, y: s.comp.y, w: sw ? c.h : c.w, h: sw ? c.w : c.h }; };
+  const ov = (a, b) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+  const list = (p.surfaces || []).filter((x) => !x.noComp && x.comp).sort((a, b) => a.comp.y - b.comp.y || a.comp.x - b.comp.x);
+  const done = [];
+  for (const s of list) {
+    let b = box(s), guard = 0;
+    while (guard++ < 200) { const hit = done.filter((q) => ov(q, b)); if (!hit.length) break; s.comp.y = Math.max(...hit.map((q) => q.y + q.h)); b = box(s); }
+    done.push(b);
+  }
+  if (done.length) { const mw = Math.max(...done.map((b) => b.x + b.w)), mh = Math.max(...done.map((b) => b.y + b.h)); if (mw > p.composition.w) p.composition.w = Math.ceil(mw); if (mh > p.composition.h) p.composition.h = Math.ceil(mh); }
+}
+/** v1.50.317: slices that overlap in an output after a size change are pushed down (from the top). */
+export function pushApartOutput(p, outId) {
+  const list = (p.slices || []).filter((sl) => sl.out === outId).sort((a, b) => a.y - b.y || a.x - b.x);
+  const ov = (a, b) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+  const done = [];
+  for (const sl of list) {
+    const d = sliceDims(sl); let b = { x: sl.x, y: sl.y, w: d.dw, h: d.dh }, guard = 0;
+    while (guard++ < 200) { const hit = done.filter((q) => ov(q, b)); if (!hit.length) break; sl.y = Math.round(Math.max(...hit.map((q) => q.y + q.h))); b = { ...b, y: sl.y }; }
+    done.push(b);
+  }
+}
+/** Does the project have screens whose composition size differs from their LED pixels (or would, with physPx on)? */
+export function hasNonSquarePx(p) { return (p.surfaces || []).some((s) => pixelRatioOf(s) !== 1); }
 export function surfaceToComp(s, lx, ly) {
   const r = ((s.comp.rot % 360) + 360) % 360, sw = r === 90 || r === 270;
-  const bw = sw ? s.h : s.w, bh = sw ? s.w : s.h;
-  let x = lx - s.w / 2, y = ly - s.h / 2;
+  const { sx, sy } = compScale(s), cw = s.w * sx, ch = s.h * sy;
+  const bw = sw ? ch : cw, bh = sw ? cw : ch;
+  let x = (lx - s.w / 2) * sx, y = (ly - s.h / 2) * sy;
   if (s.comp.flip) x = -x;
   const a = r * Math.PI / 180, ca = Math.round(Math.cos(a) * 1e6) / 1e6, sa = Math.round(Math.sin(a) * 1e6) / 1e6;
   return [s.comp.x + bw / 2 + x * ca - y * sa, s.comp.y + bh / 2 + x * sa + y * ca];
@@ -219,12 +289,132 @@ export function newLogoSlot(props = {}) {
   return { id: uid('lgs'), logo: '', pos: 'br', size: 0.16, max: 400, opacity: 0.9, margin: 0.035, offY: 0, mono: false, ...props };   // logo '' = first logo of the library
 }
 /** Live source of a screen: { key: 'ndi:<name>' | 'dev:<id>', mode: 'full' (own source) | 'comp' (its Input Selection of the composition input) } or null. */
+export const MEDIA_OK = { fn: null };
 export function liveSourceOf(p, s) {
   const src = (s.stage && s.stage.src) || 'auto';
   if (src.startsWith('ndi:') || src.startsWith('dev:')) return { key: src, mode: 'full' };
+  // v1.50.307: « Noir » of the Diffusion window — every screen fed from auto shows black (not saved as a choice of source)
+  if (src === 'auto' && p.stage && p.stage.video && p.stage.video.black) return { key: 'med:__black', mode: 'full' };
+  // content playing (v1.50.159): each screen reads its zone of one of the content's media (feed mapping); unmapped → pattern
+  const ct = activeContent(p);
+  if (ct && src === 'auto') {
+    // v1.50.311: a media not there (file missing on this computer, unreadable, still being converted) leaves the screen on
+    // its test pattern instead of black — MEDIA_OK is set by the app (no hook: every media counts as there)
+    const ok = (id) => !MEDIA_OK.fn || MEDIA_OK.fn(id);
+    if (needsMix(ct, ct.map[s.id])) {   // several media / opacity / letterbox: composed per screen
+      if (stackOf(ct, ct.map[s.id]).some((q) => !q.hide && ok(q.layer))) return { key: 'med:__mix:' + s.id, mode: 'full' };
+      return null;
+    }
+    const z = contentZoneOf(p, ct, s);
+    return z && ok(z.layer) ? { key: 'med:' + z.layer, mode: 'feed', feed: z } : null;
+  }
   const c = p.stage && p.stage.video && p.stage.video.comp;
-  if (src === 'auto' && c) return { key: c.startsWith('ndi:') || c.startsWith('dev:') ? c : 'dev:' + c, mode: 'comp' };
+  if (src === 'auto' && c) return { key: c.startsWith('ndi:') || c.startsWith('dev:') || c.startsWith('med:') ? c : 'dev:' + c, mode: 'comp' };   // med: test file (image / video) at the composition size
   return null;
+}
+// ------------------------------------------------------------------ contents (v1.50.159): several media played together,
+// each screen mapped to a zone of one of them (feed mapping). p.stage.video.contents = [{ id, name, note, layers: [{ id, path,
+// file, name, w, h, kind }], map: { [surfaceId]: { layer, x, y, w, h, rot, flip } } }]; p.stage.video.content = id playing.
+export function activeContent(p) {
+  const v = p && p.stage && p.stage.video; if (!v || !v.content || !Array.isArray(v.contents)) return null;
+  return v.contents.find((c) => c.id === v.content) || null;
+}
+export function newContent(props = {}) { return { id: uid('ct'), name: '', note: '', layers: [], map: {}, ...props }; }
+export function normalizeContent(c) {
+  const o = newContent(c || {});
+  o.layers = (Array.isArray(o.layers) ? o.layers : []).filter((l) => l && l.id).map((l) => ({ id: String(l.id), path: String(l.path || ''), file: String(l.file || ''), name: String(l.name || l.file || ''), w: Math.max(0, Math.round(+l.w || 0)), h: Math.max(0, Math.round(+l.h || 0)), kind: l.kind === 'image' ? 'image' : 'video', ...(l.mime ? { mime: String(l.mime) } : {}), ...(l.cl ? { cl: String(l.cl) } : {}) }));
+  const ids = new Set(o.layers.map((l) => l.id)), map = {};
+  // v1.50.307: a screen may stack several media (Diffusion window): the entry is the bottom one, over = the ones above
+  // (bottom → top), each with its opacity (op, 0..1) and hidden flag
+  const one = (m) => ({ layer: m.layer, x: +m.x || 0, y: +m.y || 0, w: Math.max(1, +m.w || 1), h: Math.max(1, +m.h || 1), rot: [0, 90, 180, 270].includes(+m.rot) ? +m.rot : 0, flip: !!m.flip, ...(m.op != null && +m.op < 1 ? { op: Math.max(0, +m.op || 0) } : {}), ...(m.hide ? { hide: true } : {}) });
+  for (const [sid, m] of Object.entries(o.map && typeof o.map === 'object' ? o.map : {})) {
+    if (m && m.off) { map[sid] = { layer: '', off: true }; continue; }
+    if (!m || !ids.has(m.layer)) continue;
+    const over = Array.isArray(m.over) ? m.over.filter((q) => q && ids.has(q.layer)).map(one) : [];
+    map[sid] = { ...one(m), ...(over.length ? { over } : {}) };
+  }
+  o.map = map; o.name = String(o.name || ''); o.note = String(o.note || '');
+  return o;
+}
+/** Zone of a screen in a composition-sized media: its place in the composition (size in composition pixels, rotation, mirror). */
+export function compZoneOf(s) {
+  const r = ((s.comp.rot % 360) + 360) % 360, sw = r === 90 || r === 270;
+  const cz = compSize(s);
+  return { x: s.comp.x, y: s.comp.y, w: sw ? cz.h : cz.w, h: sw ? cz.w : cz.h, rot: r, flip: !!s.comp.flip };
+}
+/**
+ * Zone of a screen in a Content Layout media (v1.50.163): the media's zone that takes the screen (by the screen itself, or a
+ * free rectangle of the composition holding its centre), carried into media px. Follows the layout and the composition
+ * live. → { x, y, w, h, rot, flip, mw, mh } or null.  Media placement: m = C_media + scale · R_cw(rot) · (c − C_src).
+ */
+export function clFeedOf(p, media, s) {
+  if (!media || !Array.isArray(media.zones) || s.noComp) return null;
+  const Z = compZoneOf(s), cx = Z.x + Z.w / 2, cy = Z.y + Z.h / 2;
+  const box = (sf) => compZoneOf(sf);
+  let z = media.zones.find((q) => q.surfaceId === s.id);
+  if (!z) z = media.zones.find((q) => !q.surfaceId && q.rect && cx >= q.rect.x && cx <= q.rect.x + q.rect.w && cy >= q.rect.y && cy <= q.rect.y + q.rect.h);
+  if (!z) return null;
+  let src;
+  if (z.surfaceId) { const sf = (p.surfaces || []).find((x) => x.id === z.surfaceId); if (!sf) return null; src = box(sf); } else src = z.rect;
+  const r = ((+z.rot || 0) % 360 + 360) % 360, k = +z.scale > 0 ? +z.scale : 1, turned = r === 90 || r === 270;
+  const bw = (turned ? src.h : src.w) * k, bh = (turned ? src.w : src.h) * k;
+  const Csx = src.x + src.w / 2, Csy = src.y + src.h / 2, Cmx = (+z.x || 0) + bw / 2, Cmy = (+z.y || 0) + bh / 2;
+  const c = Math.round(Math.cos(r * Math.PI / 180)), sn = Math.round(Math.sin(r * Math.PI / 180));
+  const f = (px, py) => { const dx = px - Csx, dy = py - Csy; return [Cmx + k * (dx * c - dy * sn), Cmy + k * (dx * sn + dy * c)]; };
+  const pts = [f(Z.x, Z.y), f(Z.x + Z.w, Z.y), f(Z.x, Z.y + Z.h), f(Z.x + Z.w, Z.y + Z.h)];
+  const xs = pts.map((q) => q[0]), ys = pts.map((q) => q[1]);
+  const x0 = Math.min(...xs), y0 = Math.min(...ys);
+  return { x: x0, y: y0, w: Math.max(...xs) - x0, h: Math.max(...ys) - y0, rot: (Z.rot + r) % 360, flip: Z.flip, mw: media.w, mh: media.h };
+}
+/**
+ * Zone a screen shows in a content: its own mapping (mapping editor) on a media of its own, else the zone of a media linked
+ * to a Content Layout media (L.cl). → { layer, x, y, w, h, rot, flip, mw, mh, cl? } or null.
+ */
+export function contentZoneOf(p, ct, s) {
+  const m = ct.map[s.id], L = m && ct.layers.find((x) => x.id === m.layer);
+  if (m && m.off) return null;                                    // forced to its test pattern
+  if (L && !L.cl && L.w && L.h) return { layer: L.id, x: +m.x || 0, y: +m.y || 0, w: +m.w || L.w, h: +m.h || L.h, rot: +m.rot || 0, flip: !!m.flip, mw: L.w, mh: L.h };
+  for (const L2 of ct.layers) {
+    if (!L2.cl) continue;
+    const media = (p.contents || []).find((x) => x.id === L2.cl);
+    const f = clFeedOf(p, media, s);
+    if (f) return { layer: L2.id, cl: L2.cl, ...f };
+  }
+  return null;
+}
+/** Media stacked on a screen (v1.50.307), bottom → top: [{ layer, x, y, w, h, rot, flip, op?, hide? }] (own media only, not Content Layout links). */
+export function stackOf(ct, m) {
+  if (!ct || !m || m.off || !m.layer) return [];
+  const ok = (q) => { const L = ct.layers.find((x) => x.id === q.layer); return L && !L.cl; };
+  const { over, ...base } = m;
+  return [base, ...(Array.isArray(over) ? over : [])].filter(ok);
+}
+/** A screen needs its own composed picture: several media shown, an opacity, the bottom one hidden, or a zone outside its media (letterbox). */
+export function needsMix(ct, m) {
+  const st = stackOf(ct, m); if (!st.length) return false;
+  const vis = st.filter((q) => !q.hide);
+  if (vis.length !== 1 || vis[0] !== st[0]) return true;
+  const q = vis[0], L = ct.layers.find((x) => x.id === q.layer);
+  if (q.op != null && q.op < 0.999) return true;
+  return !!(L && L.w && (q.x < -0.5 || q.y < -0.5 || q.x + q.w > L.w + 0.5 || q.y + q.h > L.h + 0.5));
+}
+/** Every screen's zone in a content (manual mapping + Content Layout links): { [surfaceId]: zone }. */
+export function contentMapOf(p, ct) {
+  const out = {};
+  for (const s of p.surfaces || []) { if (s.visible === false) continue; const z = contentZoneOf(p, ct, s); if (z) out[s.id] = z; }
+  return out;
+}
+/** Default mapping of a new media: composition-sized → every screen of the composition on its place; screen-sized → that screen. */
+export function autoMapLayer(p, ct, L, { force = false } = {}) {
+  if (!L.w || !L.h) return 0;
+  let n = 0;
+  const free = (s) => force || !ct.map[s.id];
+  if (L.w === p.composition.w && L.h === p.composition.h) {
+    for (const s of p.surfaces) if (s.visible !== false && !s.noComp && free(s)) { ct.map[s.id] = { layer: L.id, ...compZoneOf(s) }; n++; }
+  } else {
+    for (const s of p.surfaces) if (s.visible !== false && s.w === L.w && s.h === L.h && free(s)) { ct.map[s.id] = { layer: L.id, x: 0, y: 0, w: L.w, h: L.h, rot: 0, flip: false }; n++; }
+  }
+  return n;
 }
 /** NDI source names the project needs (composition input + per-screen sources). */
 export function ndiNamesOf(p) {
@@ -279,20 +469,121 @@ export function slotLogo(p, slot) {
 /**
  * Processors: pixels one 1G port carries, by frame rate and bit depth, from the makers' data sheets.
  *  nova  : px = 0.95 Gbit/s ÷ (bits per pixel × fps)  — NovaStar MX20 sheet: 24 (8 bit), 48 (10 bit, Armor cards),
- *          32 (10 bit, A10s Pro). 12 bit is not documented on 1G ports: estimated (×1.2 of 10 bit).
+ *          32 (10 bit, A10s Pro). 12 bit = 10 bit on Armor cards (MX40 Pro sheet: 325 000 px in 10 / 12 bit); A10s Pro 12 bit estimated.
  *  scale : px = base × (fps0 / fps) × bits[bitDepth] — Brompton Tessera table (525k 8 / 420k 10 / 350k 12 bit at 60 fps),
  *          Megapixel HELIOS (485k at 50 Hz 12 bit, other depths estimated), Colorlight (650k at 60 Hz 8 bit).
  *  chain : most cabinets in one data chain (Brompton: 50).  est: which bit depths are estimated.
  */
 export const PROCESSORS = {
-  NovaStar:     { label: 'NovaStar — cartes Armor (A5s / A7s / A8s / A10s Plus…)', portsPerProc: 16, cap: { kind: 'nova', bpp: { 8: 24, 10: 48, 12: 57.6 } }, est: [12], src: 'NovaStar MX20 Specifications V1.4.1' },
+  NovaStar:     { label: 'NovaStar — cartes Armor (A5s / A7s / A8s / A10s Plus…)', portsPerProc: 16, cap: { kind: 'nova', bpp: { 8: 24, 10: 48, 12: 48 } }, est: [], src: 'NovaStar MX20 Specifications V1.4.1 ; MX40 Pro Specifications V1.1.0 (10 / 12 bit à 60 Hz : 325 000 px / port)' },
   NovaStarA10sPro: { label: 'NovaStar — A10s Pro (10 bit renforcé)', portsPerProc: 16, cap: { kind: 'nova', bpp: { 8: 24, 10: 32, 12: 38.4 } }, est: [12], src: 'NovaStar MX20 Specifications V1.4.1' },
+  NovaStar5G:   { label: 'NovaStar COEX 5G (CA50E / CA50C / XA50)', portsPerProc: 16, cap: { kind: 'scale', base: 2592000, fps0: 60, bits: { 8: 1, 10: 0.8, 12: 2 / 3 } }, est: [], src: 'NovaStar CX80 Pro / MX6000 Pro Specifications (2 592 000 px / port 5G à 60 Hz 8 bit, 2 073 000 en 10 bit, 1 728 000 en 12 bit)' },
   Brompton:     { label: 'Brompton Tessera (sortie 1G)', portsPerProc: 40, cap: { kind: 'scale', base: 525000, fps0: 60, bits: { 8: 1, 10: 0.8, 12: 2 / 3 } }, chain: 50, est: [], src: 'Brompton Tessera — High Frame Rate' },
   Megapixel:    { label: 'Megapixel HELIOS (port 1G)', portsPerProc: 48, cap: { kind: 'scale', base: 485000, fps0: 50, bits: { 8: 1.5, 10: 1.2, 12: 1 } }, est: [8, 10], src: 'Megapixel — HELIOS System Capacity Basics' },
   Colorlight:   { label: 'Colorlight (port 1G)', portsPerProc: 16, cap: { kind: 'scale', base: 650000, fps0: 60, bits: { 8: 1, 10: 0.8, 12: 2 / 3 } }, est: [10, 12], src: 'Colorlight (650k px / port à 60 Hz 8 bit)' },
   Generic:      { label: 'Générique (650k px / port, 8 bit 60 Hz)', portsPerProc: 16, cap: { kind: 'scale', base: 655360, fps0: 60, bits: { 8: 1, 10: 0.8, 12: 2 / 3 } }, est: [8, 10, 12], src: '' },
   Custom:       null
 };
+/**
+ * Processor references (v1.50.190): ports and limits from the makers' data sheets (src). family = PROCESSORS key used for
+ * the capacity per port. eth = 1G copper outputs. fibre (when the unit has it): n 10G outputs, the converter that gives
+ * the copper ports back near the screen, ports = 1G ports available in fibre mode (whole unit), per = ports per converter.
+ * maxPx = load capacity of the unit (pixels, 8 bit 60 Hz). verify: figure not confirmed by a data sheet.
+ */
+export const PROC_REFS = [
+  { id: "nova-mx40pro", brand: "NovaStar", model: "MX40 Pro", family: 'NovaStar', eth: 20, maxPx: 9000000, fibre: { n: 4, conv: "NovaStar CVT10 Pro", ports: 20, per: 10, copy: true, ports40: 40 }, src: "MX40 Pro Specifications V1.5.1 (20 × 1G, 4 × 10G, 9 M px ; mode 20 ports : OPT1 = ports 1–10, OPT2 = 11–20, OPT3/4 copie ; mode 40 ports : 4 × 10 ports)", inputs: "HDMI 2.0×3; DP 1.2; 12G-SDI", maxW: 8192, maxH: 8192, inSrc: "MX40 Pro Specifications V1.1.0 (entrées : 3 × HDMI 2.0, DP 1.2, 12G-SDI ; largeur / hauteur max 8192)" },
+  { id: "nova-mx30", brand: "NovaStar", model: "MX30", family: 'NovaStar', eth: 10, maxPx: 6500000, fibre: { n: 2, conv: "NovaStar CVT10 Pro", ports: 10, per: 10, copy: true }, src: "MX30 Specifications V1.5.1 (10 × 1G, OPT1 = ports 1–10, OPT2 copie, 6,5 M px)", inputs: "HDMI 2.0; HDMI 1.4; DP 1.1; 3G-SDI×2", maxW: 8192, maxH: 7680, inSrc: "MX30 Specifications V1.5.1 (HDMI 2.0 8192 × 1080 / 1080 × 7680 ; HDMI 1.4 et DP 1.1 4096 ; 2 × 3G-SDI)" },
+  { id: "nova-mx20", brand: "NovaStar", model: "MX20", family: 'NovaStar', eth: 6, maxPx: 3900000, fibre: { n: 2, conv: "NovaStar CVT10 Pro", ports: 6, per: 10, copy: true }, src: "MX20 Specifications V1.4.0 (6 × 1G, OPT2 copie d'OPT1, 3,9 M px)" },
+  { id: "nova-mx2000pro-4x10g", brand: "NovaStar", model: "MX2000 Pro · carte MX_4x10G_Fiber", family: 'NovaStar', eth: 0, maxPx: 26388880, fibre: { n: 4, conv: "NovaStar CVT10 Pro", ports: 40, per: 10, only: true }, src: "MX2000 Pro Specifications V1.0.0 (carte 4 × 10G = 40 ports de 659 722 px ; 2 cartes, 35,38 M px max pour l'appareil)", note: "Châssis modulaire : un processeur par carte de sortie. Deux cartes chargées ensemble ne dépassent pas 35,38 M px." },
+  { id: "nova-mx6000pro-4x10g", brand: "NovaStar", model: "MX6000 Pro · carte MX_4x10G_Fiber", family: 'NovaStar', eth: 0, maxPx: 26388880, fibre: { n: 4, conv: "NovaStar CVT10 Pro", ports: 40, per: 10, only: true }, src: "MX6000 Pro Specifications V1.0.0 (carte 4 × 10G = 40 ports de 659 722 px ; 8 cartes, 141 M px max)", note: "Châssis modulaire : un processeur par carte de sortie. Ne pas mélanger cartes 1G et 5G." },
+  { id: "nova-mx6000pro-1x40g", brand: "NovaStar", model: "MX6000 Pro · carte CX_1x40G_Fiber (5G)", family: 'NovaStar5G', eth: 0, maxPx: 20736000, fibre: { n: 1, conv: "Convertisseur fibre 40G NovaStar", ports: 8, per: 8, only: true }, verify: true, src: "MX6000 Pro Specifications V1.0.0 (carte 1 × 40G = 8 ports 5G de 2 592 000 px)", note: "Ports 5G (cartes de réception CA50E / CA50C / XA50). Nom du convertisseur 40G non donné par la fiche." },
+  { id: "nova-cx80pro", brand: "NovaStar", model: "CX80 Pro", family: 'NovaStar5G', eth: 16, maxPx: 35389440, fibre: { n: 2, conv: "Convertisseur fibre 40G NovaStar", ports: 16, per: 8, copy: true }, verify: true, src: "CX80 Pro Specifications V1.1.1 (16 × 5G de 2 592 000 px, 2 × 40G : OPT1 = ports 1–8, OPT2 = 9–16, 35,39 M px)", note: "Ports 5G (cartes de réception CA50E / CA50C / XA50). Nom du convertisseur 40G non donné par la fiche.", inputs: "HDMI 2.1; DP 1.4; 12G-SDI×4 | HDMI 2.0×4; 12G-SDI×4", maxW: 8192, maxH: 8192, inSrc: "CX80 Pro Specifications V1.1.1 (carte d'entrée 1 : HDMI 2.1, DP 1.4, 4 × 12G-SDI ; carte 2 : 4 × HDMI 2.0, 4 × 12G-SDI)" },
+  { id: "nova-cx40pro", brand: "NovaStar", model: "CX40 Pro", family: 'NovaStar5G', eth: 6, maxPx: 9000000, src: "CX40 Pro Specifications V1.0.0 (6 × 5G de 2 592 000 px, 1 × 40G optique, 9 M px)", note: "Ports 5G (cartes de réception CA50E / CA50C / XA50). Sortie 40G : répartition des ports non précisée par la fiche." },
+  { id: "nova-vx2000pro", brand: "NovaStar", model: "VX2000 Pro", family: 'NovaStar', eth: 20, maxPx: 13000000, fibre: { n: 4, conv: "NovaStar CVT10 Pro", ports: 20, per: 10, copy: true }, src: "VX2000 Pro Specifications V1.0.3 (20 × 1G, 13 M px ; OPT1 = ports 1–10, OPT2 = 11–20, OPT3/4 copie)" },
+  { id: "nova-vx1000pro", brand: "NovaStar", model: "VX1000 Pro", family: 'NovaStar', eth: 10, maxPx: 6500000, fibre: { n: 2, conv: "NovaStar CVT10 Pro", ports: 10, per: 10, copy: true }, src: "VX1000 Pro Specifications (10 × 1G, 6,5 M px ; OPT1 = ports 1–10, OPT2 copie)", inputs: "HDMI 2.0; HDMI 1.3×2; 3G-SDI", maxW: 10240, maxH: 8192, inSrc: "VX1000 Pro Specifications (HDMI 2.0, 2 × HDMI 1.3, 3G-SDI ; largeur max 10 240, hauteur max 8192)" },
+  { id: "nova-vx600pro", brand: "NovaStar", model: "VX600 Pro", family: 'NovaStar', eth: 6, maxPx: 3900000, fibre: { n: 2, conv: "NovaStar CVT10 Pro", ports: 6, per: 10, copy: true }, src: "VX600 Pro Specifications V1.3.0 (6 × 1G, 3,9 M px ; OPT1 = ports 1–6, OPT2 copie)", inputs: "HDMI 2.0; HDMI 1.3×2; 3G-SDI", maxW: 10240, maxH: 8192, inSrc: "VX600 Pro Specifications V1.3.0 (HDMI 2.0, 2 × HDMI 1.3, 3G-SDI ; largeur max 10 240, hauteur max 8192)" },
+  { id: "nova-vx400pro", brand: "NovaStar", model: "VX400 Pro", family: 'NovaStar', eth: 4, maxPx: 2600000, fibre: { n: 2, conv: "NovaStar CVT10 Pro", ports: 4, per: 10, copy: true }, src: "VX400 Pro Specifications V1.0.1 (4 × 1G, 2,6 M px ; OPT1 = ports 1–4, OPT2 copie)" },
+  { id: "nova-vx16s", brand: "NovaStar", model: "VX16s", family: 'NovaStar', eth: 16, maxPx: 10400000, src: "VX16s Specifications V1.0.0 (16 × 1G, 10,4 M px)" },
+  { id: "nova-vx1000", brand: "NovaStar", model: "VX1000", family: 'NovaStar', eth: 10, maxPx: 6500000, fibre: { n: 2, conv: "NovaStar CVT10 Pro", ports: 10, per: 10, copy: true }, src: "VX1000 Specifications (10 × 1G, 2 × OPT, 6,5 M px)" },
+  { id: "nova-vx600", brand: "NovaStar", model: "VX600", family: 'NovaStar', eth: 6, maxPx: 3900000, fibre: { n: 2, conv: "NovaStar CVT10 Pro", ports: 6, per: 10, copy: true }, src: "VX600 Specifications V1.7.1 (6 × 1G, 2 × OPT, 3,9 M px)" },
+  { id: "nova-vx400", brand: "NovaStar", model: "VX400", family: 'NovaStar', eth: 4, maxPx: 2600000, fibre: { n: 2, conv: "NovaStar CVT10 Pro", ports: 4, per: 10, copy: true }, src: "VX400 spec sheet (4 × 1G, 2 × OPT, 2,6 M px)" },
+  { id: "nova-vx6s", brand: "NovaStar", model: "VX6s", family: 'NovaStar', eth: 6, maxPx: 3900000, src: "VX6s Specifications (6 × 1G, 3,9 M px, pas de fibre)" },
+  { id: "nova-vx4s", brand: "NovaStar", model: "VX4S / VX4S-N", family: 'NovaStar', eth: 4, maxPx: 2300000, src: "VX4S Specifications V1.1.3 (4 × 1G, 2,3 M px) ; catalogue NovaStar 2021 (VX4S-N : 4 × 1G, 2,3 M px)" },
+  { id: "nova-vx4u", brand: "NovaStar", model: "VX4U", family: 'NovaStar', eth: 4, maxPx: 2300000, src: "VX4U cut sheet (4 × 1G, 2,3 M px)" },
+  { id: "nova-vx2u", brand: "NovaStar", model: "VX2U", family: 'NovaStar', eth: 2, maxPx: 1300000, src: "VX2U Specifications V1.0.3 (2 × 1G, 1,3 M px)" },
+  { id: "nova-ku20", brand: "NovaStar", model: "KU20", family: 'NovaStar', eth: 6, maxPx: 3900000, fibre: { n: 1, conv: "NovaStar CVT10 Pro", ports: 6, per: 10, copy: true }, src: "KU20 Specifications V1.1.0 (6 × 1G, 1 × 10G OPT, 3,9 M px)" },
+  { id: "nova-novapro-uhdjr", brand: "NovaStar", model: "NovaPro UHD Jr", family: 'NovaStar', eth: 16, maxPx: 10400000, fibre: { n: 4, conv: "NovaStar CVT10 Pro", ports: 16, per: 8, copy: true }, src: "NovaPro UHD Jr Specifications (16 × 1G, 10,4 M px ; OPT1 = ports 1–8, OPT2 = 9–16, OPT3/4 secours)", note: "En entrée 8 ports, le CVT10 n'utilise que 8 de ses 10 sorties." },
+  { id: "nova-novapro-uhd", brand: "NovaStar", model: "NovaPro UHD", family: 'NovaStar', eth: 16, maxPx: 8800000, fibre: { n: 4, conv: "NovaStar CVT10 Pro", ports: 16, per: 8, copy: true }, verify: true, src: "Catalogue NovaStar 2021 (16 × 1G ; OPT1 = ports 1–8, OPT2 = 9–16, OPT3/4 secours ; 8,8 M px dans le tableau, 10,4 M px dans le texte)", note: "Capacité contradictoire dans la source : 8,8 M px retenu." },
+  { id: "nova-novapro-hd", brand: "NovaStar", model: "NovaPro HD", family: 'NovaStar', eth: 4, verify: true, src: "NovaPro HD Specifications (4 × 1G, 4 sorties OPT, max 3840 de large / 1920 de haut)", note: "Capacité totale non donnée par la fiche ; rôle des sorties fibre non précisé." },
+  { id: "nova-mctrl4k", brand: "NovaStar", model: "MCTRL4K", family: 'NovaStar', eth: 16, maxPx: 8294400, fibre: { n: 2, conv: "NovaStar CVT4K", ports: 16, per: 16 }, src: "MCTRL4K Specifications (16 × 1G, OPT1 = ports 1–8, OPT2 = 9–16, OPT3/4 secours, 3840 × 2160 à 60 Hz) ; catalogue 2021 : CVT4K = 16 sorties Neutrik", note: "Cuivre et fibre pas en même temps.", inputs: "DP 1.2; HDMI 2.0; DVI-DL×2", maxW: 7680, maxH: 7680, inSrc: "MCTRL4K Specifications (DP 1.2, HDMI 2.0, 2 × DVI dual link ; largeur ou hauteur max 7680)" },
+  { id: "nova-mctrlr5", brand: "NovaStar", model: "MCTRL R5", family: 'NovaStar', eth: 8, maxPx: 4147200, fibre: { n: 2, conv: "NovaStar CVT10 Pro", ports: 8, per: 10, copy: true }, src: "MCTRL R5 spec sheet (8 × 1G de 650 000 px, 3840 × 1080 à 60 Hz ; OPT1 = ports 1–8, OPT2 copie)" },
+  { id: "nova-mctrl660pro", brand: "NovaStar", model: "MCTRL660 Pro", family: 'NovaStar', eth: 6, maxPx: 2304000, fibre: { n: 2, conv: "NovaStar CVT10 Pro", ports: 6, per: 10, copy: true }, src: "MCTRL660 PRO User Manual V1.3.0 (6 × 1G de 650 000 px, 1920 × 1200 à 60 Hz ; OPT2 = secours d'OPT1)" },
+  { id: "nova-mctrl700", brand: "NovaStar", model: "MCTRL700", family: 'NovaStar', eth: 6, maxPx: 2304000, src: "Catalogue NovaStar 2021 (6 × 1G de 650 000 px, 1920 × 1200 à 60 Hz)" },
+  { id: "nova-mctrl660", brand: "NovaStar", model: "MCTRL660", family: 'NovaStar', eth: 4, maxPx: 2304000, src: "Catalogue NovaStar 2021 (4 × 1G de 650 000 px, 1920 × 1200 à 60 Hz)" },
+  { id: "nova-mctrl600", brand: "NovaStar", model: "MCTRL600", family: 'NovaStar', eth: 4, maxPx: 2304000, src: "Catalogue NovaStar 2021 (4 × 1G de 650 000 px, 1920 × 1200 à 60 Hz)" },
+  { id: "nova-mctrl300", brand: "NovaStar", model: "MCTRL300", family: 'NovaStar', eth: 2, maxPx: 1310720, src: "MCTRL300 Specifications (2 × 1G de 650 000 px ; 1280 × 1024)" },
+  { id: "nova-msd300", brand: "NovaStar", model: "MSD300 (carte d'envoi)", family: 'NovaStar', eth: 2, maxPx: 1310720, src: "Catalogue NovaStar 2021 (2 × 1G ; 1280 × 1024, 2048 × 668…)" },
+  { id: "nova-mbox600", brand: "NovaStar", model: "MBOX600", family: 'NovaStar', eth: 4, maxPx: 2300000, src: "Catalogue NovaStar 2021 (4 sorties LED, 2,3 M px)" },
+  { id: "nova-h-20rj45", brand: "NovaStar", model: "H series · carte H_20xRJ45", family: 'NovaStar', eth: 20, maxPx: 13000000, src: "H20 Specifications V1.3.0 (carte d'envoi 20 × 1G, 13 M px)", note: "Châssis modulaire (H2, H5, H9, H15, H20) : un processeur par carte de sortie." },
+  { id: "nova-h-16rj45", brand: "NovaStar", model: "H series · carte H_16xRJ45+2xfiber", family: 'NovaStar', eth: 16, maxPx: 10400000, fibre: { n: 2, conv: "NovaStar CVT10 Pro", ports: 16, per: 8, copy: true }, src: "H20 Specifications V1.3.0 (16 × 1G, 10,4 M px ; OPT1 copie ports 1–8, OPT2 copie 9–16)", note: "Châssis modulaire : un processeur par carte de sortie." },
+  { id: "nova-h-4fiber", brand: "NovaStar", model: "H series · carte H_4xfiber", family: 'NovaStar', eth: 0, maxPx: 20800000, fibre: { n: 4, conv: "NovaStar CVT10 Pro", ports: 40, per: 10, only: true }, verify: true, src: "H20 Specifications V1.3.0 (4 × 10G OPT, 20,8 M px ; modes indépendant / copie / secours)", note: "40 ports en mode indépendant (4 × CVT10), à vérifier ; 20 en mode copie ou secours." },
+  { id: "unilumin-sd600e", brand: "Unilumin", model: "SD600E (NovaStar MCTRL600)", family: 'NovaStar', eth: 4, maxPx: 2304000, verify: true, src: "Annonce used-stage-equipment : « Novastar MCTRL600 » réétiqueté, identique", note: "Boîtier NovaStar MCTRL600 vendu sous la marque Unilumin (identité non confirmée par Unilumin)." },
+  { id: "unilumin-sd300e", brand: "Unilumin", model: "SD300E (NovaStar MCTRL300)", family: 'NovaStar', eth: 2, maxPx: 1310720, verify: true, src: "usedlighting.com (2 sorties Ethernet, 2048 × 668, calibration NovaStar) ; annonce eBay « MCTRL300 »", note: "Boîtier NovaStar MCTRL300 vendu sous la marque Unilumin (identité non confirmée par Unilumin)." },
+  { id: "brom-sx40", brand: "Brompton", model: "Tessera SX40", family: 'Brompton', eth: 0, maxPx: 8847360, fibre: { n: 4, conv: "Brompton Tessera XD", ports: 40, per: 10, only: true }, src: "Tessera SX40 spec sheet (4 × 10G fibre + 4 × 10G cuivre vers Tessera XD, toile 4096 × 2160) · XD : 10 sorties 1G", inputs: "HDMI 2.0; 12G-SDI", maxW: 4096, maxH: 2160, inSrc: "Tessera SX40 Data Sheet (HDMI 2.0 600 MHz, 12G-SDI ; 4096 × 2160 max, progressif)" },
+  { id: "brom-s8", brand: "Brompton", model: "Tessera S8", family: 'Brompton', eth: 8, maxPx: 4200000, verify: true, src: "Tessera S8 (8 × 1G, 525 k px / port à 60 Hz 8 bit ; capacité totale calculée : 8 × 525 k)", inputs: "HDMI 2.0; 12G-SDI", maxW: 4096, maxH: 2160, inSrc: "Tessera S8 (HDMI 2.0, 12G-SDI ; 4096 × 2160 max, progressif)" },
+  { id: "cl-x20", brand: "Colorlight", model: "X20", family: 'Colorlight', eth: 20, maxPx: 13000000, fibre: { n: 2, conv: "Convertisseur fibre Colorlight", ports: 20, per: 10 }, verify: true, src: "X20 (20 × 1G, 2 × 10G fibre en option, pas en même temps que le cuivre, 13 M px)" },
+  { id: "cl-x16e", brand: "Colorlight", model: "X16E", family: 'Colorlight', eth: 16, maxPx: 10480000, src: "X16E (16 × 1G, 10,48 M px)" },
+  { id: "cl-x8", brand: "Colorlight", model: "X8", family: 'Colorlight', eth: 8, maxPx: 5000000, src: "X8 Specification (8 × 1G, 5 M px)" },
+  { id: "cl-z6pro", brand: "Colorlight", model: "Z6 Pro", family: 'Colorlight', eth: 0, maxPx: 8847360, fibre: { n: 4, conv: "Colorlight H10FN", ports: 40, per: 10, only: true }, verify: true, src: "Z6 Pro Specification V1.2 (4 × 10G fibre, avec H10FN, 8,85 M px)" },
+];
+/** « NovaStar MX40 Pro » or the family label of processor settings. */
+export function procModelLabel(pr) { const r = procRef(pr && pr.ref); return r ? `${r.brand} ${r.model}` : (PROCESSORS[pr && pr.type] ? PROCESSORS[pr.type].label : (pr && pr.type) || '—'); }
+// verify lives at the top level (the database has one « À vérifier » column for the whole row)
+const normRef = (r) => { const o = { ...r, fibre: r.fibre ? { ...r.fibre } : undefined }; if (o.fibre && o.fibre.verify) { o.verify = true; delete o.fibre.verify; } if (!o.fibre) delete o.fibre; return o; };
+/** Built-in references (fallback when the shared database has no « Processeurs » tab). */
+export const PROC_REFS_BUILTIN = PROC_REFS.map(normRef);
+PROC_REFS.splice(0, PROC_REFS.length, ...PROC_REFS_BUILTIN.map(normRef));
+// every reference seen this session (built-in, each database loaded) and the copies saved in the open project: a project
+// keeps its processors when the shared database renames or drops a reference
+const SEEN_REFS = new Map(PROC_REFS_BUILTIN.map((r) => [r.id, r])), PROJ_REFS = new Map();
+/** v1.50.191: the processor references come from the shared database like the LED cabinets and projectors.
+ *  list = validated rows of the « Processeurs » tab, or null to go back to the built-in references. Kept in place
+ *  (PROC_REFS is the same array) so every reader sees the change. */
+export function setProcLibrary(list) {
+  const src = Array.isArray(list) && list.length ? list : PROC_REFS_BUILTIN;
+  // v1.50.199: inputs / max width / height not (yet) in the database row -> the built-in values of the same id
+  const bi = new Map(PROC_REFS_BUILTIN.map((r) => [r.id, r]));
+  const fill = (r) => { const b = bi.get(r.id); if (!b) return r; const o = { ...r }; for (const k of ['inputs', 'maxW', 'maxH', 'inSrc']) if ((o[k] == null || o[k] === '') && b[k] != null) o[k] = b[k];
+    // v1.50.251: a row still giving the 40 ports mode as the fibre mode (MX40 Pro before 1.50.251) -> the 20 ports mode
+    // with its copy outputs; the 40 ports mode stays as a choice
+    if (b.fibre && b.fibre.ports40 && o.fibre) o.fibre = o.fibre.ports === b.fibre.ports40 && !o.fibre.copy ? { ...b.fibre } : { ...o.fibre, ports40: b.fibre.ports40 };
+    return o; };
+  PROC_REFS.splice(0, PROC_REFS.length, ...src.map(fill).map(normRef));
+  for (const r of PROC_REFS) SEEN_REFS.set(r.id, r);
+}
+export const procRef = (id) => (id ? PROC_REFS.find((r) => r.id === id || (r.aliases && r.aliases.includes(id))) || SEEN_REFS.get(id) || PROJ_REFS.get(id) || null : null);
+/** Ids of the references a project uses (default model + each processor). */
+const usedRefIds = (proc) => [...new Set([proc && proc.ref, ...((proc && Array.isArray(proc.units) ? proc.units : []).map((u) => u && u.ref))].filter(Boolean))];
+/** Copy the references a project uses into it (processor.refLib), so the file carries them. Call inside an edit. */
+export function stampProcRefs(proc) {
+  if (!proc) return;
+  const ids = usedRefIds(proc);
+  if (!ids.length) { delete proc.refLib; return; }
+  const lib = {};
+  for (const id of ids) { const r = procRef(id); if (r) lib[id] = normRef(r); }
+  proc.refLib = lib;
+}
+/** Make the references saved in a project (processor.refLib) known, behind the current library. */
+export function useProjectProcRefs(proc) {
+  const lib = proc && proc.refLib;
+  if (!lib || typeof lib !== 'object') return;
+  for (const [id, r] of Object.entries(lib)) if (r && r.brand && r.model) PROJ_REFS.set(id, normRef({ ...r, id }));
+}
+/** Ports a reference gives, with or without its fibre converters. */
+export const refPorts = (r, fibre) => (r ? (fibre && r.fibre ? (fibre === 40 && r.fibre.ports40 ? r.fibre.ports40 : r.fibre.ports) : (r.eth || (r.fibre ? r.fibre.ports : 16))) : 16);
+/** v1.50.251: fibre mode of a processor setting ({ model: 'ref' } = the data-sheet mode, 'ref40' = 40 ports mode of an
+ *  MX40 Pro): the value refPorts takes (false, true or 40). */
+export const refFibreMode = (cvt) => (cvt && cvt.model === 'ref40' ? 40 : !!(cvt && cvt.model === 'ref'));
 export const PORT_COLORS = ['#00E5FF', '#FFD400', '#FF3DF2', '#7CFF4F', '#FF8A00', '#4D7CFF', '#FF2E4D', '#B6FF00', '#00FFA8', '#C77DFF', '#FFFFFF', '#FF6FB5'];
 
 export const OUTPUT_PRESETS = [
@@ -442,6 +733,7 @@ export function newSurface(props = {}) {
     pattern: 'checker',
     colors: { preset: 'Red', count: 2, hue: 0, c1: '#FF00CE', c2: '#FFCC00', c3: '#8300FF', c4: '#00FFCC', gradA: '#FF1A1A', gradB: '#1E1EFF', gradDir: 'v', tone: 0.22, smooth: true },   // tone = darkening of every other cabinet (premium patterns)
     virtual: [],                                      // "c,r" keys of virtual (blank) tiles
+    shapes: {},                                       // v1.50.234: "c,r" → custom cabinet shape id (half, quarter, triangle, radius)
     data: { flow: 'rows', pattern: 'serpentine', start: 'tl', balance: true, wholeLines: true, portPx: 0, perPort: 0, portStart: 1 },  // LED data chain (portPx 0 = processor default): serpentine, whole rows, from the top left
     power: { flow: 'auto', pattern: 'serpentine', start: 'tl', balance: true, wholeLines: true, perCircuit: 0, wattsMax: 0, wattsAvg: 0, kg: 0, circuitStart: 1 }, // perCircuit 0 = auto from W; flow 'auto' = balanced columns (rows when a column is under half a circuit)
     comp: { x: 0, y: 0, rot: 0, flip: false },    // Input Selection in the composition (Resolume)
@@ -702,6 +994,12 @@ export function newProjector(props = {}) {
 }
 
 /** A person standing on stage (feet at y), facing −Z when ry = 0 … i.e. towards the audience for ry = 180. */
+/** The 1.80 m scale silhouette is a person of the scene (ref: true), shown when stage.human is on: selectable, movable. v1.50.230 */
+export function ensureRefPerson(p) {
+  const st = p.stage; st.people = st.people || [];
+  if (st.human && !st.people.some((x) => x.ref)) st.people.push(newPerson({ id: uid('psn'), ref: true, auto: true, name: 'SILHOUETTE 1,80 M', h: 1.8, ry: 0, color: '#8A93A6' }));
+  return p;
+}
 export function newPerson(props = {}) {
   return deepAssign({ id: uid('psn'), name: 'PERSONNE 1', x: 0, y: 0, z: 1, ry: 180, h: 1.75, arms: false, color: '#B8BEC9', visible: true }, props);
 }
@@ -729,7 +1027,7 @@ export function stageFromComp(p, ids, baseY = 0, z = 0) {
   const rows = list.map((s) => {
     const m = surfaceMeters(p, s);
     const r = ((s.comp.rot % 360) + 360) % 360, swap = r === 90 || r === 270;
-    const bw = swap ? s.h : s.w, bh = swap ? s.w : s.h;
+    const cz = compSize(s), bw = swap ? cz.h : cz.w, bh = swap ? cz.w : cz.h;
     return { s, m, cx: s.comp.x + bw / 2, cy: s.comp.y + bh / 2, hm: swap ? m.w : m.h, r };
   });
   // composition px -> metres with the median scale, so mixed pitches keep their relative layout
@@ -908,7 +1206,7 @@ export function newProject() {
     format: FILE_FORMAT,
     app: 'Pixel2Pixel',
     name: 'NOUVEAU PROJET',
-    composition: { w: 3840, h: 2160, bg: '#000000' },   // = Resolume composition size
+    composition: { w: 3840, h: 2160, bg: '#000000', physPx: true },   // = Resolume composition size; physPx (v1.50.316): screens with non-square pixels keep their real proportions in the composition
     grid: { size: 128, show: true, snap: true, smart: true, arrow: 10 },
     processor: { type: 'NovaStar', portPx: 650000, portsPerProc: 16, fps: 60, bitDepth: 8, headroom: 90, redundancy: 'none', portLabel: 'P', autoNumber: true, outPerProc: true, noSplit: true },
     power: { voltage: 230, amps: 16, phases: 1, pf: 0.95, basis: 'max', derate: 100, leakMa: 0, rcdMa: 30, chainMax: 0, linkAmps: 0, autoNumber: true, mainsA: 0, multi: 'direct', multiCircuits: 6, multiAmps: 16 },
@@ -927,8 +1225,29 @@ export function newProject() {
   const main = newSurface({ name: 'MAIN', w: 1920, h: 1024, comp: { x: 960, y: 568 } });
   p.surfaces.push(main);
   p.slices.push(newSlice(main, out.id, { x: 0, y: 0 }));
+  // v1.50.203: the user's defaults for new projects (port names, redundancy… saved in the app's settings)
+  if (USER_PROJ && USER_PROJ.processor) for (const k of ['portLabel', 'portTpl', 'mbMain', 'mbBackup', 'redundancy']) if (USER_PROJ.processor[k] != null && USER_PROJ.processor[k] !== '') p.processor[k] = USER_PROJ.processor[k];
+  // v1.50.338: « Mon studio » — processor family, power, style, composition, grid and synoptic view of new projects
+  if (USER_PROJ) {
+    const U = USER_PROJ, num = (v) => (Number.isFinite(+v) && +v > 0 ? +v : null);
+    if (U.processor && PROCESSORS[U.processor.type]) { p.processor.type = U.processor.type; p.processor.portsPerProc = num(U.processor.portsPerProc) || PROCESSORS[U.processor.type].portsPerProc || p.processor.portsPerProc; }
+    if (U.power) { for (const k of ['voltage', 'amps', 'phases']) if (num(U.power[k])) p.power[k] = num(U.power[k]); }
+    if (U.style && U.style.vals && typeof U.style.vals === 'object') Object.assign(p.style, JSON.parse(JSON.stringify(U.style.vals)));
+    if (U.composition) {
+      if (num(U.composition.w)) p.composition.w = Math.round(num(U.composition.w)); if (num(U.composition.h)) p.composition.h = Math.round(num(U.composition.h)); if (/^#[0-9a-f]{6}$/i.test(U.composition.bg || '')) p.composition.bg = U.composition.bg;
+      for (const sf of p.surfaces) sf.comp = { ...sf.comp, x: Math.max(0, Math.round((p.composition.w - sf.w) / 2)), y: Math.max(0, Math.round((p.composition.h - sf.h) / 2)) };   // MAIN stays centred
+    }
+    if (num(U.gridSize)) p.grid.size = Math.round(num(U.gridSize));
+    // v1.50.339: synoptic title block of new projects (style, position, logo, drawn by)
+    if (U.synMeta && typeof U.synMeta === 'object' && p.syn) { const sm = U.synMeta; p.syn.meta = { ...(p.syn.meta || {}), ...(['simple', 'project', 'none'].includes(sm.cart) ? { cart: sm.cart } : {}), ...(['top', 'br'].includes(sm.pos) ? { pos: sm.pos } : {}), ...(sm.logo != null ? { logo: !!sm.logo } : {}), ...(sm.design ? { design: String(sm.design).slice(0, 80) } : {}) }; }
+    if (U.synView) p.syn.opts = { ...p.syn.opts, view: U.synView, simple: U.synView === 'simple' };
+  }
   return p;
 }
+let USER_PROJ = null;
+/** Defaults the user keeps for every new project (Mon studio): { processor: { type, portsPerProc, portLabel, portTpl, mbMain, mbBackup, redundancy }, power: { voltage, amps, phases }, style: { key, vals }, composition: { w, h, bg }, gridSize, synView }. */
+export function setUserProjectDefaults(v) { USER_PROJ = v && typeof v === 'object' ? v : null; }
+export function getUserProjectDefaults() { return USER_PROJ; }
 
 // ------------------------------------------------------------------ queries
 export const getSurface = (p, id) => p.surfaces.find((s) => s.id === id);
@@ -1006,7 +1325,8 @@ export function detachSlice(p, sliceId, name = '') {
   if (ns.style) for (const k of ['logoSlots', 'textSlots']) if (Array.isArray(ns.style[k])) ns.style[k] = ns.style[k].map((x) => ({ ...x, id: uid(k === 'logoSlots' ? 'lgs' : 'txt') }));
   ns.name = name || (s.name + (side === 'l' || side === 't' ? ' A' : ' B'));
   ns.w = band.w; ns.h = band.h;
-  ns.comp = { ...s.comp, x: s.comp.x + band.x, y: s.comp.y + band.y };
+  const csS = compScale(s);   // v1.50.316: LED px offsets -> composition px
+  ns.comp = { ...s.comp, x: s.comp.x + Math.round(band.x * csS.sx), y: s.comp.y + Math.round(band.y * csS.sy) };
   if (tileMode) { ns.tile = { ...ns.tile, ...tileMode }; }
   // virtual tiles: re-index when the cut falls on the cabinet grid, else cleared on both parts
   const vt = s.virtual || [];
@@ -1015,6 +1335,8 @@ export function detachSlice(p, sliceId, name = '') {
     .map(([c, rr]) => `${c - box.x / ti.tw},${rr - box.y / ti.th}`);
   ns.virtual = aligned ? shiftV(band) : [];
   const restV = aligned ? shiftV(rest) : [];
+  const shiftS = (box) => { const o = {}; if (!aligned) return o; for (const [k, id] of Object.entries(s.shapes || {})) { const [c, rr] = k.split(',').map(Number); if (c * ti.tw >= box.x && c * ti.tw < box.x + box.w && rr * ti.th >= box.y && rr * ti.th < box.y + box.h) o[`${c - box.x / ti.tw},${rr - box.y / ti.th}`] = id; } return o; };
+  ns.shapes = shiftS(band); const restS = shiftS(rest);
   // joint angles of curved screens: keep the joints of each part when the cut is on the grid
   const cutJ = (arr, from, count) => (Array.isArray(arr) ? arr.slice(from, from + Math.max(0, count - 1)) : []);
   if (s.stage) {
@@ -1039,13 +1361,124 @@ export function detachSlice(p, sliceId, name = '') {
   }
   ns.joint = { id: J0.id, x: J0.x + band.x, y: J0.y + band.y, w: J0.w, h: J0.h, name: J0.name, on: jo ? jo.on !== false : true };
   s.joint = { id: J0.id, x: J0.x + rest.x, y: J0.y + rest.y, w: J0.w, h: J0.h, name: J0.name, on: jo ? jo.on !== false : true };
+  if (!s.group) { s.group = J0.name; ns.group = J0.name; }   // v1.50.314: the pieces of a screen form its group (screen lists, exports)
   s.w = rest.w; s.h = rest.h;
-  s.comp = { ...s.comp, x: s.comp.x + rest.x, y: s.comp.y + rest.y };
+  s.comp = { ...s.comp, x: s.comp.x + Math.round(rest.x * csS.sx), y: s.comp.y + Math.round(rest.y * csS.sy) };
   if (tileMode) s.tile = { ...s.tile, ...tileMode };
-  s.virtual = restV;
+  s.virtual = restV; s.shapes = restS;
   const i = p.surfaces.indexOf(s);
   p.surfaces.splice(side === 'l' || side === 't' ? i : i + 1, 0, ns);   // list order follows the screen (left / top part first)
   return { ok: true, newId: ns.id, side };
+}
+
+// ------------------------------------------------------------------ pieces of one screen (split / several models)
+/** Key shared by the pieces of one original screen (« Séparer » or « plusieurs modèles »), or null. */
+export function jointKey(s) {
+  const j = s && s.joint;
+  if (!j || !(j.w > 0)) return null;
+  return j.id ? 'j:' + j.id : s.mix ? 'm:' + s.mix : null;
+}
+/**
+ * v1.50.314 — keeps the continuous test pattern of a screen made of several pieces (« plusieurs modèles » / Séparer) right
+ * after any change: the frame of the whole screen comes from the pieces (laid side by side in the composition: their
+ * places there; else their offsets), so a piece made taller / wider, a piece removed or a duplicated screen re-sized no
+ * longer leaves the pattern at the original size. With the pattern over the whole screen, the pieces also share one set
+ * of colours: the piece whose colours just changed gives them to the others (`prevColors`: id -> JSON before the edit),
+ * else the first piece's. Returns true when something changed.
+ */
+export function fixJoints(p, prevColors = null) {
+  let changed = false;
+  const groups = new Map();
+  for (const s of p.surfaces || []) { const k = jointKey(s); if (k) { if (!groups.has(k)) groups.set(k, []); groups.get(k).push(s); } }
+  const setJ = (s, x, y, w, h) => {
+    const j = s.joint; x = Math.round(x); y = Math.round(y); w = Math.round(w); h = Math.round(h);
+    if (j.x !== x || j.y !== y || j.w !== w || j.h !== h) { s.joint = { ...j, x, y, w, h }; changed = true; }
+  };
+  for (const list of groups.values()) {
+    if (list.length === 1) { const s = list[0]; setJ(s, 0, 0, s.w, s.h); continue; }
+    // v1.50.316: composition px may differ from LED px (open cabinets): the joint stays in LED px (same scale for all pieces)
+    const sc0 = list[0].comp ? compScale(list[0]) : { sx: 1, sy: 1 };
+    const flat = list.every((s) => s.comp && !(+s.comp.rot) && !s.comp.flip && !s.noComp && compScale(s).sx === sc0.sx && compScale(s).sy === sc0.sy);
+    let done = false;
+    if (flat) {   // pieces side by side in the composition: the screen is their bounding box there
+      const cz = (s) => compSize(s);
+      const x0 = Math.min(...list.map((s) => s.comp.x)), y0 = Math.min(...list.map((s) => s.comp.y));
+      const x1 = Math.max(...list.map((s) => s.comp.x + cz(s).w)), y1 = Math.max(...list.map((s) => s.comp.y + cz(s).h));
+      const area = list.reduce((a, s) => a + cz(s).w * cz(s).h, 0);
+      if (Math.abs(area - (x1 - x0) * (y1 - y0)) <= 0.01 * area + 4) { for (const s of list) setJ(s, (s.comp.x - x0) / sc0.sx, (s.comp.y - y0) / sc0.sy, (x1 - x0) / sc0.sx, (y1 - y0) / sc0.sy); done = true; }
+    }
+    if (!done) {   // elsewhere: each piece keeps its offset, the frame covers them all
+      const ox = Math.min(...list.map((s) => +s.joint.x || 0)), oy = Math.min(...list.map((s) => +s.joint.y || 0));
+      const W = Math.max(...list.map((s) => (+s.joint.x || 0) - ox + s.w)), H = Math.max(...list.map((s) => (+s.joint.y || 0) - oy + s.h));
+      for (const s of list) setJ(s, (+s.joint.x || 0) - ox, (+s.joint.y || 0) - oy, W, H);
+    }
+    // the pattern runs over the whole screen or piece by piece — the same for every piece: the piece just switched
+    // gives its choice to the others; pieces left in two states (older versions) run over the whole screen
+    const states = new Set(list.map((s) => s.joint.on !== false));
+    if (states.size > 1) {
+      const sw = prevColors && list.find((s) => prevColors.has('on:' + s.id) && prevColors.get('on:' + s.id) !== (s.joint.on !== false));
+      const v = sw ? sw.joint.on !== false : true;
+      for (const s of list) if ((s.joint.on !== false) !== v) { s.joint = { ...s.joint, on: v }; changed = true; }
+    }
+    // one set of colours for a screen whose pattern runs over all its pieces
+    const on = list.filter((s) => s.joint.on !== false && s.colors);
+    if (on.length > 1) {
+      const sig = (s) => JSON.stringify([s.colors, s.pattern]);
+      const src = (prevColors && on.find((s) => prevColors.has(s.id) && prevColors.get(s.id) !== sig(s))) || on[0];
+      for (const s of on) if (s !== src && sig(s) !== sig(src)) { s.colors = JSON.parse(JSON.stringify(src.colors)); s.pattern = src.pattern; changed = true; }
+    }
+  }
+  return changed;
+}
+/** Pieces of the same original screen (the screen itself included). */
+export function jointSiblings(p, s) {
+  const k = jointKey(s);
+  if (!k || !p || !Array.isArray(p.surfaces)) return [s];
+  const out = p.surfaces.filter((x) => x === s || jointKey(x) === k);
+  return out.includes(s) ? out : [s, ...out];
+}
+/**
+ * v1.50.266 — name shown on a piece's test pattern: the original name while every piece still starts with it; once
+ * the pieces were renamed (or duplicated and renamed), the common start of their names; else the piece's own name.
+ */
+export function jointLabelName(p, s) {
+  const j = s && s.joint;
+  const base = (j && j.name) || (s && s.name) || '';
+  const names = jointSiblings(p, s).map((x) => String(x.name || ''));
+  if (base && names.every((n) => n.startsWith(base))) return base;
+  let pre = names[0] || '';
+  for (const n of names) { let i = 0; while (i < pre.length && i < n.length && pre[i] === n[i]) i++; pre = pre.slice(0, i); }
+  pre = pre.replace(/[\s\-_–—·.,/]+$/, '');
+  return names.length > 1 && pre.length >= 2 ? pre : (s && s.name) || base;
+}
+/**
+ * v1.50.266 — cabinet offset of a piece in its original screen, counted in real cabinets of the pieces before it
+ * (so 2 rows of 500×1000 above a 500×500 row make it row 3, not row 5). Along the piece's top row (columns) and its
+ * left column (rows); a gap with no piece counts in this piece's cabinets. { oc, or, cols, rows } (totals across).
+ */
+export function jointCabGrid(p, s) {
+  const j = s && s.joint;
+  const ti = tileInfo(s);
+  if (!j || !(j.w > 0) || !(j.h > 0)) return { oc: 0, or: 0, cols: ti.cols, rows: ti.rows };
+  // v1.50.316: the composition copy of a screen (s._led) is scaled: work in LED pixels like its sections
+  const kx = s._led ? s.w / s._led.w : 1, ky = s._led ? s.h / s._led.h : 1;
+  const me = { x: (+j.x || 0) / kx, y: (+j.y || 0) / ky, w: s.w / kx, h: s.h / ky };
+  let lc = 0, lw = 0, rc = 0, rw = 0, ur = 0, uh = 0, dr = 0, dh = 0;
+  for (const x of jointSiblings(p, s)) {
+    if (x === s || !x.joint || x.joint.on === false) continue;
+    const r = { x: +x.joint.x || 0, y: +x.joint.y || 0, w: x.w, h: x.h }, t = tileInfo(x);
+    if (me.y + 0.5 >= r.y && me.y + 0.5 < r.y + r.h) {
+      if (r.x + r.w <= me.x + 0.5) { lc += t.cols; lw += r.w; } else if (r.x >= me.x + me.w - 0.5) { rc += t.cols; rw += r.w; }
+    }
+    if (me.x + 0.5 >= r.x && me.x + 0.5 < r.x + r.w) {
+      if (r.y + r.h <= me.y + 0.5) { ur += t.rows; uh += r.h; } else if (r.y >= me.y + me.h - 0.5) { dr += t.rows; dh += r.h; }
+    }
+  }
+  const gap = (len, k) => Math.max(0, Math.round(len / k));
+  const tw = ti.tw / kx, th = ti.th / ky, JW = +j.w / kx, JH = +j.h / ky;
+  const oc = lc + gap(me.x - lw, tw), or = ur + gap(me.y - uh, th);
+  const cols = oc + ti.cols + rc + gap(JW - me.x - me.w - rw, tw), rows = or + ti.rows + dr + gap(JH - me.y - me.h - dh, th);
+  return { oc, or, cols, rows };
 }
 
 // ------------------------------------------------------------------ motorisation (servo hoists, tracks, turntables)
@@ -1161,6 +1594,78 @@ export function sliceRect(sl) {
 
 /** Virtual-tile keys mapped onto another screen: 'same' | 'h' (mirror left/right) | 'v' (mirror top/bottom) | 'hv'.
  *  The target grid decides the mirror axis (keys outside it are dropped). */
+// ------------------------------------------------------------------ custom cabinet shapes (v1.50.234)
+/** Kept part of the cabinet, polygon in unit coordinates (0..1, y down). Families: half, quarter, tri (right triangle,
+ *  half cabinet), tri2 (sharp triangle, legs 1 × ½), arc (quarter disc = rounded corner of radius one cabinet). */
+export const CAB_SHAPES = (() => {
+  const S = {}, C = { tl: [0, 0], tr: [1, 0], bl: [0, 1], br: [1, 1] };
+  const add = (id, fam, pts) => { let a = 0; for (let i = 0; i < pts.length; i++) { const [x1, y1] = pts[i], [x2, y2] = pts[(i + 1) % pts.length]; a += x1 * y2 - x2 * y1; } S[id] = { id, fam, pts, area: Math.abs(a) / 2 }; };
+  add('hl', 'half', [[0, 0], [0.5, 0], [0.5, 1], [0, 1]]); add('hr', 'half', [[0.5, 0], [1, 0], [1, 1], [0.5, 1]]);
+  add('ht', 'half', [[0, 0], [1, 0], [1, 0.5], [0, 0.5]]); add('hb', 'half', [[0, 0.5], [1, 0.5], [1, 1], [0, 1]]);
+  for (const [k, [x, y]] of Object.entries(C)) {
+    const qx = x ? 0.5 : 0, qy = y ? 0.5 : 0;
+    add('q' + k, 'quarter', [[qx, qy], [qx + 0.5, qy], [qx + 0.5, qy + 0.5], [qx, qy + 0.5]]);
+    const ox = 1 - x, oy = 1 - y;                                   // opposite corner
+    add('t' + k, 'tri', [[x, y], [ox, y], [x, oy]]);                 // right angle at corner k
+    add('v' + k, 'tri2', [[x, y], [x + (ox - x) / 2, y], [x, oy]]);  // sharp, tall: full height, half width
+    add('w' + k, 'tri2', [[x, y], [ox, y], [x, y + (oy - y) / 2]]);  // sharp, flat: full width, half height
+    // rounded corner k: quarter disc of radius 1 centred on the opposite corner (arc from one side to the other)
+    const arc = []; for (let i = 0; i <= 16; i++) { const a = (i / 16) * Math.PI / 2; arc.push([ox + (x - ox) * Math.cos(a), oy + (y - oy) * Math.sin(a)]); }
+    add('a' + k, 'arc', [...arc, [ox, oy]]);
+  }
+  return S;
+})();
+export const CAB_SHAPE_FAMS = ['half', 'quarter', 'tri', 'tri2', 'arc'];
+/** Families offered by the cabinet model (library column « Formes disponibles »), or null = all (generic). */
+export function panelShapeFams(pn) {
+  const raw = pn && pn.shapes; if (!raw) return null;
+  const words = String(raw).toLowerCase().split(/[,;/|+]+/).map((w) => w.trim()).filter(Boolean), out = new Set();
+  for (const w of words) {
+    if (/^(half|demi)/.test(w)) out.add('half');
+    else if (/^(quarter|quart)/.test(w)) out.add('quarter');
+    else if (/(sharp|pointu|tri2|aigu)/.test(w)) out.add('tri2');
+    else if (/^(tri|triang)/.test(w)) out.add('tri');
+    else if (/(arc|radius|rayon|arrondi|courbe|curve)/.test(w)) out.add('arc');
+  }
+  return out.size ? CAB_SHAPE_FAMS.filter((f) => out.has(f)) : null;
+}
+/** Share of a full cabinet (area) at tile c, r: 1, the custom shape's area, 0 for a virtual tile. */
+export function tileFrac(s, c, r) {
+  const k = c + ',' + r;
+  if ((s.virtual || []).includes(k)) return 0;
+  const sh = s.shapes && CAB_SHAPES[s.shapes[k]];
+  return sh ? sh.area : 1;
+}
+/** Cabinet equivalents of a list of tiles [{ c, r }] (custom shapes count by their area). */
+export function tileUnits(s, list) { let u = 0; for (const tl of list || []) u += tileFrac(s, tl.c, tl.r); return u; }
+/** Cabinet equivalents of the whole screen. */
+export function screenUnits(s) {
+  const ti = tileInfo(s); let u = ti.total;
+  for (const [k, id] of Object.entries(s.shapes || {})) { const [c, r] = k.split(',').map(Number); const sh = CAB_SHAPES[id]; if (sh && c < ti.cols && r < ti.rows && !(s.virtual || []).includes(k)) u -= 1 - sh.area; }
+  return u;
+}
+/** Mirror a shape id: 'h' (left ↔ right), 'v' (top ↔ bottom), 'hv'. */
+export function mirrorShape(id, mode) {
+  if (!id || mode === 'same') return id;
+  const swH = (x) => x.replace(/l$/, '#').replace(/r$/, 'l').replace(/#$/, 'r'), swV = (x) => x.replace(/^(.)t/, '$1#').replace(/^(.)b/, '$1t').replace(/^(.)#/, '$1b');
+  let out = id;
+  if (id === 'hl' || id === 'hr') { if (mode !== 'v') out = id === 'hl' ? 'hr' : 'hl'; return out; }
+  if (id === 'ht' || id === 'hb') { if (mode !== 'h') out = id === 'ht' ? 'hb' : 'ht'; return out; }
+  if (mode === 'h' || mode === 'hv') out = swH(out);
+  if (mode === 'v' || mode === 'hv') out = swV(out);
+  return CAB_SHAPES[out] ? out : id;
+}
+/** Shapes of src mapped onto dst (same indexes or mirrored), like mapVirtual. */
+export function mapShapes(shapes, src, dst, mode = 'same') {
+  const td = tileInfo(dst || src), out = {};
+  for (const [k, id] of Object.entries(shapes || {})) {
+    let [c, r] = k.split(',').map(Number);
+    if (mode === 'h' || mode === 'hv') c = td.cols - 1 - c;
+    if (mode === 'v' || mode === 'hv') r = td.rows - 1 - r;
+    if (c >= 0 && r >= 0 && c < td.cols && r < td.rows) out[c + ',' + r] = mirrorShape(id, mode);
+  }
+  return out;
+}
 export function mapVirtual(keys, src, dst, mode = 'same') {
   const td = tileInfo(dst || src);
   const out = new Set();
@@ -1270,6 +1775,14 @@ export function layerOn(p, k) {
   if (k === 'anim') return !!(st.anim && st.anim.enabled);
   return d[k] !== false;
 }
+/** v1.50.306: is a test animation running somewhere — the project's, or one switched on for some screens only
+ *  (Apparence › Animation with screens selected writes s.style.anim). The render loops, the 3D overlay and the
+ *  projectors use this, not p.style.anim.enabled alone. */
+export function anyAnim(p) {
+  if (!p) return false;
+  if (p.style && p.style.anim && p.style.anim.enabled) return true;
+  return (p.surfaces || []).some((s) => s.visible !== false && s.style && s.style.anim && s.style.anim.enabled === true);
+}
 export function effStyle(p, s) {
   const r0 = effStyleRaw(p, s), d = dispOf(p);
   if (d.map !== false && d.guides !== false && d.labels !== false && d.logos !== false && d.info !== false) return r0;
@@ -1301,6 +1814,7 @@ export function normalizeProject(raw) {
     power: { ...base.power, ...(raw.power || {}), ...(raw.power && !('autoNumber' in raw.power) ? { autoNumber: false } : {}) },   // older files: circuits numbered per screen
     cabling: newCablingMethod(raw.cabling ? { wholeLines: false, followData: true, pFlow: 'rows', pCorner: 'bl', ...raw.cabling } : {}),   // a saved method keeps its older defaults
     syn: newSyn(raw.syn || {}),
+    syns: Array.isArray(raw.syns) ? raw.syns.filter((e) => e && e.id).map((e) => ({ id: String(e.id), name: String(e.name || ''), data: e.data ? newSyn(e.data) : null })) : [],
     racks: Array.isArray(raw.racks) ? raw.racks.map((r) => newRack(r)) : [],
     style: migrateStyle(deepAssign(defaultStyle(), raw.style || {})),
     outputs: (raw.outputs && raw.outputs.length ? raw.outputs : base.outputs).map((o) => newOutput(o)),
@@ -1330,8 +1844,17 @@ export function normalizeProject(raw) {
   p.stage.render = newRender((raw.stage || {}).render || {});
   p.stage.crowd = newCrowd((raw.stage || {}).crowd || {});
   p.stage.video = { comp: '', compLabel: '', overlay: false, show2d: true, ...((raw.stage || {}).video || {}) };
+  // contents (v1.50.159); the 1.50.157 presentation list (one file each, composition-sized) becomes one content per file
+  if (!Array.isArray(p.stage.video.contents)) p.stage.video.contents = [];
+  if (Array.isArray(p.stage.video.medias) && p.stage.video.medias.length && !p.stage.video.contents.length) {
+    p.stage.video.contents = p.stage.video.medias.filter((m) => m && m.path).map((m) => ({ id: m.id || uid('ct'), name: m.name || '', note: m.note || '', layers: [{ id: uid('ly'), path: m.path, file: m.file || '', name: m.file || m.name || '', w: 0, h: 0, kind: /\.(png|jpe?g|webp|gif|bmp|tiff?)$/i.test(m.file || m.path) ? 'image' : 'video' }], map: {}, autoMap: true }));
+  }
+  delete p.stage.video.medias;
+  p.stage.video.contents = p.stage.video.contents.map((c) => ({ ...normalizeContent(c), ...(c.autoMap ? { autoMap: true } : {}) }));
+  if (p.stage.video.content && !p.stage.video.contents.some((c) => c.id === p.stage.video.content)) p.stage.video.content = '';
   p.stage.models = (p.stage.models || []).map((m) => newModel3d(m));
-  p.stage.people = (p.stage.people || []).map((x) => newPerson(x));
+  p.stage.people = (p.stage.people || []).map((x) => newPerson({ ...x, arms: false }));   // v1.50.233: one pose (standing)
+  ensureRefPerson(p);
   p.stage.rails = (p.stage.rails || []).map((r) => newRail(r));
   p.stage.views = p.stage.views || [];
   const ids = new Set(p.surfaces.map((s) => s.id));
@@ -1344,6 +1867,17 @@ export function normalizeProject(raw) {
   p.projectors.forEach((pj) => { if (pj.out && !outs.has(pj.out)) pj.out = ''; });
   if (!raw.surfaces) { p.surfaces = base.screens; p.slices = base.slices.map((s) => ({ ...s, out: p.outputs[0].id })); }
   for (const sf of p.surfaces || []) projPatternFix(sf);   // projection screens: alignment patterns, not LED cabinets
+  // v1.50.251: an MX40 Pro set to fibre with 40 ports (the only fibre mode before) keeps its 40 ports mode
+  { const pr = p.processor, m40 = (o) => { if (o && o.cvt && o.cvt.model === 'ref' && toInt(o.portsPerProc, 0) === 40) { const r = procRef(o.ref); if (r && r.fibre && r.fibre.ports40 === 40 && r.fibre.ports !== 40) o.cvt = { model: 'ref40' }; } };
+    if (pr) { m40(pr); if (Array.isArray(pr.units)) pr.units = pr.units.map((u) => { if (!u) return u; const c = { ...u, ref: u.ref || pr.ref }; m40(c); return c.cvt === u.cvt ? u : { ...u, cvt: c.cvt }; }); } }
+  // v1.50.316: older projects keep LED pixels in the composition until the user switches (their layout would move)
+  // v1.50.317: real proportions in the composition, always; older projects with open cabinets are laid out again once
+  const migratePx = !(raw && raw.composition && raw.composition.physPx === true) && hasNonSquarePx(p);
+  p.composition.physPx = true;
+  fixCompScale(p);
+  if (migratePx) { pushApartComp(p); p._migratedPx = true; }
+  applyOutPxMode(p);
+  fixJoints(p);   // v1.50.314: continuous patterns left at an old size (pieces re-sized / duplicated before)
   return p;
 }
 
@@ -1386,9 +1920,12 @@ export function formatFooter(tpl, project, output) {
  * Returns { ports: [ [ {c,r}, ... ], ... ], tilePx, portPx }
  */
 export function dataChain(s, processor) {
+  if (processor && Array.isArray(processor.units)) processor = unitOf(processor, surfaceProc(s));   // a screen on a processor of another model
   const ti = tileInfo(s);
   const d = s.data || {};
-  const cap = portCapacity(processor || {});
+  // v1.50.199: colour depth of the screen (8 / 10 / 12 bit) over the processor's (fewer cabinets per port in 12 bit)
+  const bd = [8, 10, 12].includes(toInt(d.bitDepth, 0)) ? toInt(d.bitDepth, 0) : 0;
+  const cap = portCapacity(bd ? { ...(processor || {}), bitDepth: bd } : processor || {});
   const portPx = toNum(d.portPx, 0) > 0 ? toNum(d.portPx, 0) : cap.px;
   const tilePx = Math.round(ti.tw) * Math.round(ti.th);
   // usable share of the port (« charge max visée ») and the processor's chain limit (Brompton: 50 cabinets)
@@ -1396,6 +1933,7 @@ export function dataChain(s, processor) {
   if (cap.chain > 0) perPort = Math.min(perPort, cap.chain);
   const userChain = toInt(d.chainMax, 0) > 0 ? toInt(d.chainMax, 0) : toInt((processor || {}).chainMax, 0);   // cabinet maker's limit per data chain (surface, else project)
   if (userChain > 0) perPort = Math.min(perPort, userChain);
+  { const fr = frameOf(s); if (fr) perPort = Math.max(fr.n, Math.floor(perPort / fr.n) * fr.n); }   // whole frames per port
   return { ports: d.mode === 'manual' && Array.isArray(d.manual) ? manualChain(s, d.manual) : buildChain(s, d, perPort), tilePx, portPx, perPort, manual: d.mode === 'manual' };
 }
 
@@ -1524,6 +2062,7 @@ export function powerChain(s, power, method = null) {
   let per = toInt(pw.perCircuit, 0);
   const limits = powerLimits(s, power);
   if (per <= 0) per = limits.per;
+  { const fr = frameOf(s); if (fr && per > 0) per = Math.max(fr.n, Math.floor(per / fr.n) * fr.n); }   // whole frames per circuit
   // hand-made circuits stand even when the capacity is unknown (no power data for the cabinet)
   if (pw.mode === 'manual' && Array.isArray(pw.manual) && per <= 0) return { circuits: manualChain(s, pw.manual), per: 0, limits, path: pw, manual: true };
   if (per <= 0) return { circuits: [], per: 0, limits };
@@ -1648,7 +2187,7 @@ export function distroWays(power) {
     distroOuts(d).forEach((o, oi) => {
       for (let c = 1; c <= o.n; c++) for (let w = 1; w <= o.circuits; w++) {
         inD++;
-        out.push({ di, name: d.name || 'DISTRI ' + (di + 1), oi, label: o.label, short: o.short, conn: c, way: w, amps: o.amps, phase: tri ? ((inD - 1) % 3) + 1 : 0 });
+        out.push({ di, name: d.name || 'DISTRI ' + (di + 1), oi, label: o.label, short: o.short, conn: c, way: w, k: inD, amps: o.amps, phase: tri ? ((inD - 1) % 3) + 1 : 0 });
       }
     });
   });
@@ -1691,7 +2230,7 @@ export function distroAlloc(p) {
     if (s.kind === 'proj') continue;
     const w = toNum(pw.basis === 'avg' ? (s.power.wattsAvg || s.power.wattsMax) : s.power.wattsMax, 0);
     const ch = powerChain(s, pw, p.cabling).circuits, nums = circuitNumbers(p, s);
-    const list = ch.map((c, k) => ({ n: (nums[k] || {}).n, sid: s.id, W: ((nums[k] && nums[k].total) || c.length) * w, cont: nums[k] && nums[k].cont })).filter((c) => c.n && !c.cont).sort((a, b) => a.n - b.n);
+    const list = ch.map((c, k) => ({ n: (nums[k] || {}).n, sid: s.id, W: ((nums[k] && nums[k].total) || tileUnits(s, c)) * w, cont: nums[k] && nums[k].cont })).filter((c) => c.n && !c.cont).sort((a, b) => a.n - b.n);
     if (list.length) screens.push({ s, list, W: list.reduce((a, c) => a + c.W, 0), pin: pw.distros.findIndex((d) => d.id && d.id === s.power.distro) });
   }
   // 1. screens given to a distri
@@ -1739,7 +2278,7 @@ export function powerSummary(p) {
     distros: dist ? pw.distros.map((d, di) => { const outs = distroOuts(d); return { di, name: d.name || 'DISTRI ' + (di + 1), a: toNum(d.a, 0), ph: toInt(d.ph, 3) >= 3 ? 3 : 1, tri: toInt(d.ph, 3) >= 3, outs, ways: outs.reduce((a, o) => a + o.n * o.circuits, 0), used: 0, W: 0, perPhase: [0, 0, 0], under: 0, conns: new Map(), screens: [], id: d.id }; }) : null };
   for (const s of p.surfaces) {
     if (s.kind === 'proj') continue;
-    const n = Math.max(0, tileInfo(s).total);
+    const n = Math.max(0, screenUnits(s));
     const wm = toNum(s.power.wattsMax, 0), wa = toNum(s.power.wattsAvg, 0) || wm;
     if (!(wm > 0)) { res.noWatts.push(s); continue; }
     res.Wmax += n * wm; res.Wavg += n * wa;
@@ -1756,7 +2295,7 @@ export function powerSummary(p) {
         ph = wy && wy.phase ? wy.phase - 1 : 0;
         if (!nb.cont) { const tiles = nb.total || c.length; if (wy) { const D = res.distros[wy.di]; D.used++; D.W += tiles * w; D.perPhase[wy.phase ? wy.phase - 1 : 0] += tiles * w; if (wy.amps && wy.amps < toNum(pw.amps, 16)) D.under++; const ck = wy.oi + ':' + wy.conn; if (!D.conns.has(ck)) D.conns.set(ck, { short: wy.short, conn: wy.conn, oi: wy.oi, ns: [] }); D.conns.get(ck).ns.push(nb.n); } else res.unplugged.push(nb.n); }
       }
-      res.perPhase[ph] += c.length * w; if (!nb.cont) res.circuitsPhase[ph]++;
+      res.perPhase[ph] += tileUnits(s, c) * w; if (!nb.cont) res.circuitsPhase[ph]++;
     });
   }
   if (dist) { const al = distroAlloc(p); res.overflow = al.overflow; for (const s of p.surfaces) { const l = al.screen.get(s.id); if (l) for (const di of l) if (res.distros[di]) res.distros[di].screens.push(s.name); } }
@@ -1784,6 +2323,16 @@ export function powerSummary(p) {
   res.multi = mu ? { ...mu, count: Math.ceil(res.circuits / mu.circuits) } : null;
   return res;
 }
+/** v1.50.251: multicore of a circuit next to its line number: « S2.3 » = Socapex 2, way 3 (one multi setting), « Soca2.3 »
+ *  with distribution boards (connector of its board); '' for direct circuits or circuits numbered per screen. */
+export function circuitMultiTag(p, n) {
+  const pw = (p && p.power) || {};
+  if (hasDistros(pw)) { const w = circuitWay(pw, n, p); return w && w.short && w.conn ? `${w.short}${w.conn}.${w.way}` : ''; }
+  if (pw.autoNumber === false) return '';
+  const mu = multiOf(pw); if (!mu) return '';
+  const pre = /^soca/.test(mu.id) ? 'S' : /^harting/.test(mu.id) ? 'H' : 'M';
+  return `${pre}${Math.ceil(n / mu.circuits)}.${((n - 1) % mu.circuits) + 1}`;
+}
 /** Phase of a circuit (1-based global circuit number) on a three-phase supply: L1, L2, L3 in turn; '' on single phase. */
 export function circuitPhase(power, g, p = null) {
   if (hasDistros(power)) { const w = circuitWay(power, g, p); return w && w.phase ? 'L' + w.phase : ''; }
@@ -1791,7 +2340,58 @@ export function circuitPhase(power, g, p = null) {
 }
 
 /** Tiles of every cabling line, in chain order (virtual tiles removed; empty lines kept so serpentine stays aligned). */
+/** v1.50.202 — pre-cabled frame of a screen: { c, r, n } cabinets per frame (across × down), or null. The screen's
+ *  cabinets are the small ones (50 × 50); the frame (50 × 100) is the unit of data and power cabling. */
+export function frameOf(s) {
+  const f = s && s.panel && s.panel.frame;
+  if (!f || !(f.c >= 1) || !(f.r >= 1) || f.c * f.r < 2 || !s.tile || s.tile.mode !== 'px') return null;
+  // the cabinet size was changed by hand: the frame no longer matches -> plain cabinets
+  const pn = s.panel; if (pn.pxW && pn.pxH && (Math.round(s.tile.tw) * f.c !== Math.round(pn.pxW) || Math.round(s.tile.th) * f.r !== Math.round(pn.pxH))) return null;
+  return { c: f.c, r: f.r, n: f.c * f.r };
+}
+/** Tiles of the frame holding tile (c, r): [{ c, r }] inside the screen, virtual ones left out. */
+/** Size step of a screen in pixels: one cabinet, or one frame for pre-cabled frames. */
+export function sizeStep(s) { const f = frameOf(s), tw = Math.max(1, Math.round((s.tile || {}).tw || 1)), th = Math.max(1, Math.round((s.tile || {}).th || 1)); return { sx: tw * (f ? f.c : 1), sy: th * (f ? f.r : 1) }; }
+export function frameTiles(s, c, r) {
+  const f = frameOf(s); if (!f) return [{ c, r }];
+  const ti = tileInfo(s), virt = new Set(s.virtual || []), c0 = Math.floor(c / f.c) * f.c, r0 = Math.floor(r / f.r) * f.r, out = [];
+  for (let y = r0; y < r0 + f.r; y++) for (let x = c0; x < c0 + f.c; x++) if (x < ti.cols && y < ti.rows && !virt.has(x + ',' + y)) out.push({ c: x, r: y });
+  return out;
+}
+/** Lines of frames for the cabling: same walk as chainLines on the grid of frames; each frame = its tiles, taken in
+ *  the direction of the cable (rows flow: along the line, rows in the order of the start corner; cols flow: the same
+ *  turned), so that a frame is never split. */
+function frameLines(s, d, f) {
+  const ti = tileInfo(s), virt = new Set(s.virtual || []);
+  const FC = Math.ceil(ti.cols / f.c), FR = Math.ceil(ti.rows / f.r);
+  const start = d.start || 'tl', fromRight = start === 'tr' || start === 'br', fromBottom = start === 'bl' || start === 'br';
+  const byRows = (d.flow || 'rows') === 'rows', nLines = byRows ? FR : FC, len = byRows ? FC : FR, out = [];
+  for (let li = 0; li < nLines; li++) {
+    const line = byRows ? (fromBottom ? FR - 1 - li : li) : (fromRight ? FC - 1 - li : li);
+    let forward = byRows ? !fromRight : !fromBottom;
+    if (d.pattern === 'serpentine' && li % 2 === 1) forward = !forward;
+    const frames = [];
+    for (let k = 0; k < len; k++) {
+      const q = forward ? k : len - 1 - k, C = byRows ? q : line, R = byRows ? line : q;
+      const xs = [], ys = [];
+      for (let i = 0; i < f.c; i++) xs.push(C * f.c + i);
+      for (let j = 0; j < f.r; j++) ys.push(R * f.r + j);
+      // inside the frame: rows flow -> rows in the start-corner order, columns along the line; cols flow -> turned
+      const ordX = byRows ? (forward ? xs : xs.slice().reverse()) : (fromRight ? xs.slice().reverse() : xs);
+      const ordY = byRows ? (fromBottom ? ys.slice().reverse() : ys) : (forward ? ys : ys.slice().reverse());
+      const tiles = [];
+      if (byRows) { for (const y of ordY) for (const x of ordX) tiles.push({ c: x, r: y }); }
+      else { for (const x of ordX) for (const y of ordY) tiles.push({ c: x, r: y }); }
+      const inside = tiles.filter((t) => t.c < ti.cols && t.r < ti.rows && !virt.has(t.c + ',' + t.r));
+      if (inside.length) frames.push(inside);
+    }
+    out.push(frames);
+  }
+  return out;
+}
 function chainLines(s, d) {
+  const fr = frameOf(s);
+  if (fr) return frameLines(s, d, fr).map((l) => l.flat());
   const ti = tileInfo(s);
   const virt = new Set(s.virtual || []);
   const start = d.start || 'tl';
@@ -1856,7 +2456,12 @@ function packUnits(units, cap, balance) {
  * pattern 'straight' = one line per port.
  */
 function buildChain(s, d, perPort) {
-  const lines = chainLines(s, d).filter((l) => l.length);
+  // pre-cabled frames: the same cutting on lines of frames (cap in frames), flattened back to cabinets at the end
+  const fr = frameOf(s);
+  if (fr) return buildChainUnits(frameLines(s, d, fr).filter((l) => l.length), d, Math.max(1, Math.floor(perPort / fr.n))).map((pt) => pt.flat());
+  return buildChainUnits(chainLines(s, d).filter((l) => l.length), d, perPort);
+}
+function buildChainUnits(lines, d, perPort) {
   const cap = Math.max(1, perPort);
   const straight = d.pattern === 'straight';
   if (straight || d.wholeLines) {
@@ -1940,21 +2545,142 @@ export function portCapacity(proc) {
 }
 /** Pixels per port, as the data sheets give them for this frame rate / bit depth. */
 export function effPortPx(proc) { return portCapacity(proc).px; }
+/** Colour depth used by a screen: its own (s.data.bitDepth) or the processor's. */
+export function surfaceBitDepth(s, proc) { const b = toInt(s && s.data && s.data.bitDepth, 0); return [8, 10, 12].includes(b) ? b : toInt(proc && proc.bitDepth, 8); }
 /** Share of a port the cabling may use (0.5–1): « charge max visée ». Old projects: 1. */
 export function portHeadroom(proc) { const h = toNum(proc && proc.headroom, 100); return Math.min(1, Math.max(0.5, h / 100)); }
 
+/**
+ * Processors of the project (v1.50.189). p.processor holds the default model and the show-wide settings (frame rate,
+ * bit depth, headroom, redundancy, naming, numbering rules). p.processor.units[k - 1] may give processor k its own model
+ * ({ type, portsPerProc, portPx, chainMax, name }) and its fibre converters ({ cvt: { model, ports } }, e.g. NovaStar CVT10).
+ * Processors without an entry use the default model. Global port numbers run processor after processor.
+ */
+export const CVT_MODELS = {
+  CVT10: { label: 'NovaStar CVT10 (Pro)', ports: 10 },
+  XD: { label: 'Brompton Tessera XD', ports: 10 },
+  other: { label: '', ports: 10 }
+};
+/** Settings of processor k (1-based): the default ones with that processor's own model, if it has one. */
+export function unitOf(proc, k) {
+  const list = proc && Array.isArray(proc.units) ? proc.units : null;
+  const u = list && k >= 1 ? list[k - 1] : null;
+  const base = { ...(proc || {}) }; delete base.units;
+  if (!u || typeof u !== 'object') return base;
+  const m = { ...base };
+  for (const key of ['type', 'portsPerProc', 'portPx', 'chainMax', 'name', 'cvt', 'ref']) if (u[key] !== undefined && u[key] !== null && u[key] !== '') m[key] = u[key];
+  if (u.type && u.portsPerProc == null && PROCESSORS[u.type]) m.portsPerProc = PROCESSORS[u.type].portsPerProc;
+  return m;
+}
+/** Does processor k have its own model (other than the default one)? */
+export function unitHasOwn(proc, k) {
+  const u = proc && Array.isArray(proc.units) ? proc.units[k - 1] : null;
+  if (!u) return false;
+  const m = unitOf(proc, k);
+  // only what changes the cabling of a screen counts (capacity per port): another port count or fibre mode does not
+  return (m.type || '') !== (proc.type || '') || (m.type === 'Custom' && toNum(m.portPx, 0) !== toNum(proc.portPx, 0));
+}
+/** Fibre converters of processor k: null, or { model, label, ports } (ports per converter). */
+export function unitCvt(proc, k) {
+  const u = unitOf(proc, k), c = u.cvt;
+  if (!c || !c.model) return null;
+  if (c.model === 'ref' || c.model === 'ref40') { const r = procRef(u.ref); return r && r.fibre ? { model: c.model, label: r.fibre.conv, ports: r.fibre.per, copy: c.model === 'ref' && !!r.fibre.copy } : null; }
+  const M0 = CVT_MODELS[c.model] || CVT_MODELS.other;
+  return { model: c.model, label: c.model === 'other' ? (c.label || 'CVT') : M0.label, ports: Math.max(1, toInt(c.ports, M0.ports)) };
+}
+/** v1.50.251: converters needed by processor k for `used` ports: { main, spare, onBackup }. main = one per `ports`
+ *  ports used; spare = as many when the processor copies its fibre outputs (MX40 Pro: OPT3/4 copy of OPT1/2) or when a
+ *  backup processor feeds its own converters (processor redundancy: onBackup). null without converters. */
+export function cvtNeed(proc, k, used) {
+  const cv = unitCvt(proc, k); if (!cv || !(used > 0)) return null;
+  const main = Math.max(1, Math.ceil(used / Math.max(1, cv.ports)));
+  const onBackup = (proc && proc.redundancy) === 'processor';
+  return { main, spare: cv.copy || onBackup ? main : 0, onBackup, label: cv.label };
+}
 /** Main ports a processor can take: half of its ports when every main port is paired with its neighbour (Brompton loop). */
 export function procMainCap(proc) {
   const ppp = Math.max(1, toInt(proc && proc.portsPerProc, 16));
   return (proc && proc.redundancy) === 'pair' ? Math.max(1, Math.floor(ppp / 2)) : ppp;
 }
-/** Processor (1-based) and physical port on it of a global main-port index g. */
+const unitMainCap = (proc, k) => procMainCap(unitOf(proc, k));
+const unitPhysCap = (proc, k) => Math.max(1, toInt(unitOf(proc, k).portsPerProc, 16));
+/** First global main-port number of processor k. */
+export function procBase(proc, k) { let b = 1; for (let j = 1; j < k && j < 4096; j++) b += unitMainCap(proc, j); return b; }
+/** Processor (1-based), physical port on it and first main number of that processor, for a global main-port index g. */
 export function procSlot(proc, g) {
-  const ppp = Math.max(1, toInt(proc && proc.portsPerProc, 16));
-  const ix = (proc && proc.redundancy) === 'pair' ? 2 * g - 1 : g;
-  return { proc: Math.ceil(ix / ppp), port: ((ix - 1) % ppp) + 1 };
+  let k = 1, b = 1;
+  for (; k < 4096; k++) { const c = unitMainCap(proc, k); if (g < b + c) break; b += c; }
+  const i = g - b + 1;
+  return { proc: k, port: (proc && proc.redundancy) === 'pair' ? 2 * i - 1 : i, base: b };
+}
+/** Processor and port of a global PHYSICAL port index (port names: 2g − 1 / 2g with paired redundancy). */
+export function physSlot(proc, idx) {
+  let k = 1, b = 1;
+  for (; k < 4096; k++) { const c = unitPhysCap(proc, k); if (idx < b + c) break; b += c; }
+  const u = proc && Array.isArray(proc.units) ? proc.units[k - 1] : null;
+  return { proc: k, port: idx - b + 1, name: (u && u.name) || '' };   // v1.50.251: name of the processor ({name} in the port names)
+}
+/** Processor (1, 2…) a screen is assigned to by the user, 0 = automatic (s.data.procPort: first port wanted on it). */
+export function surfaceProc(s) {
+  const k = toInt(s && s.data && s.data.proc, 0);
+  return k >= 1 && k <= 64 ? k : 0;
 }
 /** Output a surface belongs to for the port allocation: the output of its first slice (outputs in project order). */
+/** v1.50.236: lines (data ports) of a screen sent to another processor: s.data.lineProcs = [{ from, proc }] — from the
+ *  own port `from` (0-based) on, the screen's ports go to processor `proc`, up to the next entry. Sorted, cleaned. */
+export function lineProcs(s) {
+  const a = s && s.data && Array.isArray(s.data.lineProcs) ? s.data.lineProcs : [];
+  const seen = new Set();
+  return a.map((x) => ({ from: toInt(x && x.from, 0), proc: toInt(x && x.proc, 0) }))
+    .filter((x) => x.from >= 1 && x.proc >= 1 && x.proc <= 64 && !seen.has(x.from) && seen.add(x.from))
+    .sort((x, y) => x.from - y.from);
+}
+/** Output (index in p.outputs) showing each own data port of s, from the slice holding its first cabinet; -1 = none. */
+export function portOutputs(p, s, n) {
+  const sls = (p.slices || []).filter((sl) => sl.surfaceId === s.id).map((sl) => ({ sl, o: p.outputs.findIndex((o) => o.id === sl.out) })).filter((x) => x.o >= 0).sort((a, b) => a.o - b.o);
+  const outs = new Set(sls.map((x) => x.o));
+  if (outs.size < 2) return null;                      // whole screen on one output: nothing to split
+  const ti = tileInfo(s), info = chainInfo(p, s, 'data'), ch = kindChains(p, s, 'data');
+  const res = [];
+  info.forEach((ci, k) => {
+    if (!ci.own) return;
+    const t0 = (ch[k] || [])[0];
+    let o = -1;
+    if (t0) {
+      const x = (t0.c + 0.5) * ti.tw, y = (t0.r + 0.5) * ti.th;
+      const hit = sls.find(({ sl }) => { const r = sl.src || {}; return x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h; });
+      if (hit) o = hit.o;
+    }
+    res.push(o);
+  });
+  for (let k = 0; k < res.length; k++) if (res[k] < 0) res[k] = k ? res[k - 1] : (res.find((v) => v >= 0) ?? -1);
+  return res.length === n ? res : null;
+}
+/** Pieces of a screen's ports for the allocation: [{ k0, n, k (processor, 0 = auto), o (output) }]. One piece unless
+ *  lines go to another processor (lineProcs) or, in auto mode with « one output per processor », the screen is cut over
+ *  several outputs (a screen wider than 4K split on output 1 and 2: each half gets its own processor). */
+export function screenPieces(p, s, n, byOut = true) {
+  if (!n) return [];
+  const k0 = surfaceProc(s), o0 = surfaceOutputIndex(p, s);
+  const cuts = lineProcs(s).filter((x) => x.from < n);
+  const outs = byOut ? portOutputs(p, s, n) : null;
+  const pieces = [];
+  let cur = null;
+  for (let k = 0; k < n; k++) {
+    const lp = cuts.filter((x) => x.from <= k).pop();
+    const proc = lp ? lp.proc : k0;
+    const o = !proc && outs ? outs[k] : (outs && lp ? outs[lp.from] : o0);
+    const key = proc + '|' + (proc ? (lp ? lp.from : -1) : o);
+    if (!cur || cur.key !== key) { cur = { key, k0: k, n: 0, k: proc, o: proc ? o0 : (o >= 0 ? o : o0) }; pieces.push(cur); }
+    cur.n++;
+  }
+  return pieces.map(({ key, ...x }) => x);
+}
+/** Global main-port number of the own port k of s (portStarts result). */
+export function portG(st, s, k) {
+  const m = st && st.__map && st.__map[s.id];
+  return m ? (m[k] ?? (m[m.length - 1] + 1 + k - m.length)) : ((st && st[s.id]) || 1) + k;
+}
 function surfaceOutputIndex(p, s) {
   let best = Infinity;
   for (const sl of p.slices || []) if (sl.surfaceId === s.id) { const i = p.outputs.findIndex((o) => o.id === sl.out); if (i >= 0 && i < best) best = i; }
@@ -1970,91 +2696,300 @@ function surfaceOutputIndex(p, s) {
  * Manual numbering (autoNumber off) keeps each surface's portStart.
  */
 export function portStarts(p) {
+  useProjectProcRefs(p && p.processor);
   const res = {};
   const proc = p.processor || {};
   let total = 0;
   if (proc.autoNumber === false) {
     for (const s of p.surfaces) {
       const n = s.kind === 'proj' ? 0 : ownChainCount(p, s, 'data');
-      const start = Math.max(1, toInt(s.data.portStart, 1));
+      // v1.50.251: a screen given a processor counts its first port on that processor (port 1 of processor 2 = the first
+      // port after processor 1); without a processor the number stays global
+      const k = surfaceProc(s), st0 = Math.max(1, toInt(s.data.portStart, 1));
+      const start = k ? procBase(proc, k) + st0 - 1 : st0;
       res[s.id] = start; total = Math.max(total, start + n - 1);
     }
     res.__total = total;
     return res;
   }
-  const cap = procMainCap(proc);
   const byOut = proc.outPerProc !== false;
   const noSplit = proc.noSplit !== false;
-  const list = p.surfaces.map((s, i) => ({ s, i, o: byOut ? surfaceOutputIndex(p, s) : 0, n: s.kind === 'proj' ? 0 : ownChainCount(p, s, 'data') }));
-  if (byOut) list.sort((a, b) => (a.o - b.o) || (a.i - b.i));
-  const fresh = (g) => ((g - 1) % cap === 0 ? g : (Math.floor((g - 1) / cap) + 1) * cap + 1);   // first port of the next processor
+  // v1.50.236: a screen is placed as pieces (lines sent to another processor, halves of a screen cut over two outputs)
+  const list = [];
+  p.surfaces.forEach((s, i) => {
+    const n = s.kind === 'proj' ? 0 : ownChainCount(p, s, 'data');
+    const pcs = n ? screenPieces(p, s, n, byOut) : [];
+    if (!pcs.length) { list.push({ s, i, o: byOut ? surfaceOutputIndex(p, s) : 0, n: 0, k: surfaceProc(s), k0: 0 }); return; }
+    for (const pc of pcs) list.push({ s, i, o: byOut ? pc.o : 0, n: pc.n, k: pc.k, k0: pc.k0, nt: n });
+  });
+  if (byOut) list.sort((a, b) => (a.o - b.o) || (a.i - b.i) || (a.k0 - b.k0));
+  const map = {};
+  const place = (it, a) => {
+    if (!it.k0) res[it.s.id] = a;
+    if (it.k0 || list.some((x) => x !== it && x.s === it.s && x.n)) { const m = map[it.s.id] = map[it.s.id] || []; for (let j = 0; j < it.n; j++) m[it.k0 + j] = a + j; }
+  };
+  const fresh = (g) => { const sl = procSlot(proc, g); return g === sl.base ? g : procBase(proc, sl.proc + 1); };   // first port of the next processor
+  // v1.50.188: a screen can be given a processor (s.data.proc = 1, 2…). Those screens are placed first, from the first
+  // free port of their processor, in list order; the other screens then fill the free ports with the rules above.
+  const used = [];                                            // [first, last] global port ranges already taken
+  const clash = (a, n) => used.find(([x, y]) => a <= y && a + n - 1 >= x);
+  // v1.50.190: pixel load of each processor, against the load capacity of its reference (MX40 Pro: 9 M px)
+  const pxUsed = {}, maxPxOf = (k) => { const r = procRef(unitOf(proc, k).ref); return r && r.maxPx ? r.maxPx : Infinity; };
+  const pxSpread = (a, n, ppx) => { const out = {}; for (let g = a; g < a + n; g++) { const k = procSlot(proc, g).proc; out[k] = (out[k] || 0) + ppx; } return out; };
+  const addPx = (a, n, ppx) => { for (const [k, v] of Object.entries(pxSpread(a, n, ppx))) pxUsed[k] = (pxUsed[k] || 0) + v; };
+  const pxOver = (a, n, ppx) => { for (const [k, v] of Object.entries(pxSpread(a, n, ppx))) if ((pxUsed[k] || 0) > 0 && (pxUsed[k] || 0) + v > maxPxOf(+k)) return +k; return 0; };
+  const ppxOf = (it) => (it.n ? Math.max(0, (it.s.w || 0) * (it.s.h || 0)) / (it.nt || it.n) : 0);   // pixels per port of the whole screen
+  for (const it of list.filter((x) => x.k && x.n).sort((x, y) => (x.k - y.k) || (list.indexOf(x) - list.indexOf(y)))) {
+    const pp = it.k0 ? 0 : toInt(it.s.data && it.s.data.procPort, 0);   // first port wanted on that processor (0 = first free one)
+    let a = procBase(proc, it.k) + (pp >= 1 && pp <= unitMainCap(proc, it.k) ? pp - 1 : 0), c, guard = 0;
+    while ((c = clash(a, it.n)) && guard++ < 10000) a = c[1] + 1;
+    place(it, a); used.push([a, a + it.n - 1]); addPx(a, it.n, ppxOf(it)); total = Math.max(total, a + it.n - 1);
+  }
   let next = 1, lastOut = null;
   for (const it of list) {
-    if (!it.n) { res[it.s.id] = next; continue; }
+    if (it.k && it.n) continue;
+    if (!it.n) { res[it.s.id] = it.k ? procBase(proc, it.k) : next; continue; }
     if (byOut && lastOut !== null && it.o !== lastOut) next = fresh(next);
     lastOut = it.o;
-    if (noSplit) {
-      const used = (next - 1) % cap;
-      if (used && (it.n > cap || used + it.n > cap)) next = fresh(next);
+    for (let guard = 0; guard < 10000; guard++) {
+      if (noSplit) {
+        const sl = procSlot(proc, next), cap = unitMainCap(proc, sl.proc), u = next - sl.base;
+        if (u && (it.n > cap || u + it.n > cap)) next = fresh(next);
+      }
+      // a processor of another model is kept for the screens assigned to it (their cabling uses its port capacity)
+      const sl = procSlot(proc, next);
+      if (unitHasOwn(proc, sl.proc)) { next = procBase(proc, sl.proc + 1); continue; }
+      const c = clash(next, it.n);
+      if (c) { next = c[1] + 1; continue; }
+      const op = pxOver(next, it.n, ppxOf(it));       // a loaded processor that this screen would push over its pixel capacity
+      if (op) { next = procBase(proc, op + 1); continue; }
+      break;
     }
-    res[it.s.id] = next;
+    place(it, next); used.push([next, next + it.n - 1]); addPx(next, it.n, ppxOf(it));
     next += it.n;
     total = Math.max(total, next - 1);
   }
+  if (Object.keys(map).length) res.__map = map;
   res.__total = total;
   return res;
 }
+/* ---- v1.50.195: processor list management (fixed rig, video source, delete / move / duplicate) ---- */
+/** Number of processors declared in the project (units list), at least 1. */
+export function procDeclared(proc) {
+  const list = proc && Array.isArray(proc.units) ? proc.units : [];
+  return Math.max(1, list.length);
+}
+/** Fixed list of processors (the rig is imposed): auto never goes past the declared processors. */
+export function procFixed(proc) { return !!(proc && proc.fixedList); }
+/** Video source of processor k: { label, of } — of = processor whose signal it shares (0 = its own source). */
+export function procSource(proc, k) {
+  const list = proc && Array.isArray(proc.units) ? proc.units : [];
+  const u = list[k - 1] || {};
+  const of = toInt(u.srcOf, 0);
+  if (of >= 1 && of !== k) {
+    const v = list[of - 1] || {};
+    return { label: String(v.src || '').trim(), of };
+  }
+  return { label: String(u.src || '').trim(), of: 0 };
+}
+/** Screens that do not fit in a fixed list of processors: their ports land past the last declared processor
+ *  (auto overflow) or they are assigned to a processor that is no longer declared. */
+export function unplacedScreens(p) {
+  const pr = p && p.processor;
+  if (!procFixed(pr)) return [];
+  const n = procDeclared(pr), st = portStarts(p), out = [];
+  for (const s of p.surfaces) {
+    if (s.kind === 'proj') continue;
+    const c = ownChainCount(p, s, 'data'); if (!c) continue;
+    let last = 0; for (let k = 0; k < c; k++) last = Math.max(last, procSlot(pr, portG(st, s, k)).proc);
+    if (last > n || surfaceProc(s) > n || lineProcs(s).some((x) => x.proc > n)) out.push(s);
+  }
+  return out;
+}
+/** v1.50.251: manual port numbering — groups of screens sharing ports: [[name, name…], …] (empty when none or auto). */
+export function manualPortClashes(p) {
+  const pr = p && p.processor; if (!pr || pr.autoNumber !== false) return [];
+  const st = portStarts(p), rs = [];
+  for (const s of p.surfaces) { if (s.kind === 'proj') continue; const n = ownChainCount(p, s, 'data'); if (n) rs.push({ s, a: st[s.id], b: st[s.id] + n - 1 }); }
+  const groups = [], seen = new Set();
+  for (const x of rs) {
+    if (seen.has(x)) continue;
+    const g = rs.filter((y) => y !== x && !seen.has(y) && y.a <= x.b && y.b >= x.a);
+    if (g.length) { seen.add(x); g.forEach((y) => seen.add(y)); groups.push([x.s.name, ...g.map((y) => y.s.name)]); }
+  }
+  return groups;
+}
+/** Renumber the screens' processor after a change of the list: map(old k) -> new k (0 = back to Auto). */
+function remapSurfaceProcs(p, map) {
+  for (const s of p.surfaces || []) {
+    const k = surfaceProc(s); if (!k) continue;
+    const nk = map(k);
+    if (!nk) { delete s.data.proc; delete s.data.procPort; } else s.data.proc = nk;
+  }
+  for (const u of p.processor.units || []) if (u && u.srcOf) { const nk = map(toInt(u.srcOf, 0)); if (nk) u.srcOf = nk; else delete u.srcOf; }
+}
+function unitsList(p) {
+  const pr = p.processor;
+  if (!Array.isArray(pr.units)) pr.units = [];
+  return pr.units;
+}
+/** Remove processor k: its screens go back to Auto, the next processors move down one number. */
+export function deleteProcUnit(p, k) {
+  const list = unitsList(p);
+  while (list.length < k) list.push(null);
+  list.splice(k - 1, 1);
+  remapSurfaceProcs(p, (j) => (j === k ? 0 : j > k ? j - 1 : j));
+  while (list.length && !list[list.length - 1]) list.pop();
+  if (!list.length) delete p.processor.units;
+}
+/** Swap processors k and j (numbers, models, screens assigned to them). */
+export function swapProcUnits(p, k, j) {
+  if (k === j || k < 1 || j < 1) return;
+  const list = unitsList(p);
+  while (list.length < Math.max(k, j)) list.push(null);
+  const t = list[k - 1]; list[k - 1] = list[j - 1]; list[j - 1] = t;
+  for (let i = 0; i < list.length; i++) if (!list[i]) list[i] = { keep: 1 };
+  remapSurfaceProcs(p, (x) => (x === k ? j : x === j ? k : x));
+}
+/** Add a processor after the last one: a copy of processor k (same model, outputs), optionally sharing its video signal. */
+export function addProcUnit(p, k = 0, sameSignal = false) {
+  const list = unitsList(p);
+  const n = Math.max(list.length, k);
+  while (list.length < n) list.push({ keep: 1 });
+  const src = k ? { ...(list[k - 1] || {}) } : {};
+  delete src.name; delete src.src; delete src.srcOf;
+  const u = { ...src, keep: 1 };
+  if (k && sameSignal) u.srcOf = k;
+  list.push(u);
+  for (let i = 0; i < list.length; i++) if (!list[i]) list[i] = { keep: 1 };
+  return list.length;
+}
+
 /** Screens whose ports still straddle two processors (only possible when a screen needs more ports than one processor). */
 export function splitScreens(p) {
   const st = portStarts(p), out = [];
   for (const s of p.surfaces) {
     const n = s.kind === 'proj' ? 0 : ownChainCount(p, s, 'data');
     if (!n) continue;
-    const a = procSlot(p.processor, st[s.id]).proc, b = procSlot(p.processor, st[s.id] + n - 1).proc;
-    if (a !== b) out.push({ s, from: a, to: b, n });
+    // v1.50.236: only an unwanted straddle counts (lines sent to another processor, halves of a screen on two outputs: by design)
+    const byOut = p.processor.outPerProc !== false;
+    for (const pc of screenPieces(p, s, n, byOut)) {
+      const a = procSlot(p.processor, portG(st, s, pc.k0)).proc, b = procSlot(p.processor, portG(st, s, pc.k0 + pc.n - 1)).proc;
+      if (a !== b) { out.push({ s, from: a, to: b, n }); break; }
+    }
   }
   return out;
 }
 
 /** Port name presets for the « template » naming ({n} global number, {proc} processor, {port} port on it, {port2} 2 digits,
  *  {side} A / B with processor redundancy). */
-export const PORT_TEMPLATES = ['P{n}', '{proc}:{port2}', '{side}{proc}-{port}', 'Port {port}', 'XD{proc}·{port}', 'Out {n}'];
-export function formatPortTemplate(tpl, idx, ppp, side) {
-  const proc = Math.ceil(idx / ppp), port = ((idx - 1) % ppp) + 1;
-  return String(tpl || 'P{n}').replace(/\{n\}/g, idx).replace(/\{proc\}/g, proc).replace(/\{port2\}/g, String(port).padStart(2, '0')).replace(/\{port\}/g, port).replace(/\{side\}/g, side || '');
+export const PORT_TEMPLATES = ['P{n}', '{proc}:{port2}', '{side}{proc}-{port}', 'S{proc2}-P{port2}', 'Port {port}', 'XD{proc}·{port}', 'Out {n}'];
+export function formatPortTemplate(tpl, idx, ppp, side, slot) {
+  const proc = slot ? slot.proc : Math.ceil(idx / ppp), port = slot ? slot.port : ((idx - 1) % ppp) + 1;
+  return String(tpl || 'P{n}').replace(/\{n\}/g, idx).replace(/\{proc\}/g, proc).replace(/\{proc2\}/g, String(proc).padStart(2, '0')).replace(/\{port2\}/g, String(port).padStart(2, '0')).replace(/\{port\}/g, port).replace(/\{side\}/g, side || '').replace(/\{name\}/g, (slot && slot.name) || String(proc));
 }
-function fmtPort(p, idx, prefix) {
+/** Brompton Tessera XD boxes of processor k (v1.50.236): ports per XD (10), or 0 when the processor does not feed XDs.
+ *  An SX40 drives its 4 × 10G outputs into XD boxes named A, B, C, D; the data cables take the XD name (A1…A10, B1…). */
+export function unitXdPer(proc, k) {
+  const cv = unitCvt(proc, k);
+  if (cv && (cv.model === 'XD' || /Tessera XD/i.test(cv.label || ''))) return Math.max(1, toInt(cv.ports, 10));
+  const u = unitOf(proc, k), r = procRef(u.ref);
+  return r && r.fibre && /Tessera XD/i.test(r.fibre.conv || '') && r.fibre.only ? Math.max(1, toInt(r.fibre.per, 10)) : 0;
+}
+/** Letter of the XD box that carries port `port` (1-based) of a processor whose XDs have `per` ports: A, B, C, D… */
+export const xdLetter = (port, per) => { const i = Math.floor((port - 1) / Math.max(1, per)); return i < 26 ? String.fromCharCode(65 + i) : 'X' + (i + 1); };
+/** Several processors in the project? (port names then carry the processor number) */
+function multiProc(p, N) {
+  if (!(N >= 1)) return false;
+  const pr = p.processor || {};
+  return procSlot(pr, N).proc > 1 || (procFixed(pr) && procDeclared(pr) > 1);
+}
+function fmtPort(p, idx, prefix, multi) {
   const ppp = Math.max(1, toInt(p.processor.portsPerProc, 16));
+  // Brompton XD boxes: « A3 » (XD A, port 3), « 2B7 » with several processors — unless the user chose his own template
+  if (p.processor.portLabel !== 'tpl' && p.processor.portLabel !== 'mb') {
+    const sl = physSlot(p.processor, idx), per = unitXdPer(p.processor, sl.proc);
+    if (per) return `${prefix ? prefix + '·' : ''}${multi ? sl.proc : ''}${xdLetter(sl.port, per)}${((sl.port - 1) % per) + 1}`;
+  }
   if (p.processor.portLabel === 'tpl') {
     const tpl = p.processor.portTpl || 'P{n}';
     // processor redundancy and no {side} in the template: add the A / B in front so main and backup stay distinct
-    const name = formatPortTemplate(tpl, idx, ppp, prefix);
+    const name = formatPortTemplate(tpl, idx, ppp, prefix, physSlot(p.processor, idx));
     return prefix && !tpl.includes('{side}') ? prefix + (/^[A-Za-z]/.test(name) ? ' ' : '') + name : name;
   }
   if (p.processor.portLabel === 'num') return `${prefix}${idx}`;
   if (p.processor.portLabel === 'proc') {
-    const proc = Math.ceil(idx / ppp), port = ((idx - 1) % ppp) + 1;
+    const { proc, port } = physSlot(p.processor, idx);
     return `${prefix}${proc}:${String(port).padStart(2, '0')}`;
+  }
+  if (p.processor.portLabel === 'nova') {        // « S01-P02 » : sending card / processor 01, port 02, as in NovaLCT (v1.50.199)
+    const { proc, port } = physSlot(p.processor, idx);
+    return `${prefix}S${String(proc).padStart(2, '0')}-P${String(port).padStart(2, '0')}`;
+  }
+  if (p.processor.portLabel === 'pd') {          // « 1-18 » : processor 1, line 18 (v1.50.196)
+    const { proc, port } = physSlot(p.processor, idx);
+    return `${prefix}${proc}-${port}`;
   }
   return `${prefix || 'P'}${idx}`;
 }
 
+/** Physical position « processor:port » (2:02) of the main port g — shown next to a continuous name (P18) when the
+ *  project has several processors (v1.50.196); null when the port names already carry it. */
+export function portPos(p, g) {
+  const pr = p.processor || {};
+  if (pr.portLabel === 'proc' || pr.portLabel === 'pd' || pr.portLabel === 'nova' || (pr.portLabel === 'tpl' && /\{proc2?\}/.test(pr.portTpl || '')) || (pr.portLabel === 'mb' && /\{proc2?\}/.test(pr.mbMain || ''))) return null;
+  const idx = (pr.redundancy || 'none') === 'pair' ? 2 * g - 1 : g;
+  const { proc, port } = physSlot(pr, idx);
+  if (pr.portLabel !== 'tpl' && pr.portLabel !== 'mb' && unitXdPer(pr, proc)) return null;   // « 2B7 » already says it
+  return `${proc}:${String(port).padStart(2, '0')}`;
+}
+/** v1.50.322: fibre converter of a port — port n (1-based main port on processor k) → { cvt, port } (CVT10 n° and its
+ *  output), or null when processor k has no converter. With paired redundancy the main port is the odd physical one. */
+export function cvtOfPort(proc, k, n) {
+  const cv = unitCvt(proc, k); if (!cv || !(n >= 1)) return null;
+  const phys = (proc && proc.redundancy) === 'pair' ? 2 * n - 1 : n, per = Math.max(1, cv.ports);
+  return { cvt: Math.ceil(phys / per), port: ((phys - 1) % per) + 1 };
+}
+/** « CVT2·03 » for the global main port g, or null (no converter on its processor). */
+export function cvtPos(p, g) {
+  const pr = p.processor || {};
+  const sl = procSlot(pr, g), c = cvtOfPort(pr, sl.proc, g - sl.base + 1);
+  return c ? `CVT${c.cvt}·${String(c.port).padStart(2, '0')}` : null;
+}
+/** Colour given to the processor that carries the main port g (Project processors), or null. */
+export function portProcColor(p, g) {
+  const pr = p.processor || {};
+  const list = Array.isArray(pr.units) ? pr.units : [];
+  if (!list.some((u) => u && u.color)) return null;
+  const idx = (pr.redundancy || 'none') === 'pair' ? 2 * g - 1 : g;
+  const u = list[physSlot(pr, idx).proc - 1];
+  return u && /^#[0-9a-f]{6}$/i.test(u.color || '') ? u.color : null;
+}
 /** Labels { main, backup } of every port of a surface. */
 export function portLabels(p, s) {
   const st = portStarts(p);
   const N = st.__total;
   const red = p.processor.redundancy || 'none';
+  const ppp0 = Math.max(1, toInt(p.processor.portsPerProc, 16));
+  const mp = multiProc(p, N);
   const lab = (g) => {
-    if (red === 'processor') return { g, main: fmtPort(p, g, 'A'), backup: fmtPort(p, g, 'B') };
-    if (red === 'pair') return { g, main: fmtPort(p, 2 * g - 1, ''), backup: fmtPort(p, 2 * g, '') };   // closed loop on the neighbour port (1→2, 3→4: Brompton)
-    if (red === 'port') return { g, main: fmtPort(p, g, ''), backup: 'R·' + fmtPort(p, g + N, '') };
-    return { g, main: fmtPort(p, g, ''), backup: null };
+    // v1.50.203: names « Main / Backup » set by the user (M1 / S1, Main 1 / Backup 1…): {n} = port number
+    if (p.processor.portLabel === 'mb') {
+      const slot = physSlot(p.processor, red === 'pair' ? 2 * g - 1 : g);
+      const pn = red === 'pair' ? Math.ceil(slot.port / 2) : slot.port;   // {p}: number of the port on its processor (main ports)
+      const f = (tpl) => formatPortTemplate(String(tpl).replace(/\{p\}/g, pn), g, ppp0, '', slot);
+      return { g, main: f(p.processor.mbMain || 'M{p}'), backup: red === 'none' ? null : f(p.processor.mbBackup || 'S{p}') };
+    }
+    if (red === 'processor') return { g, main: fmtPort(p, g, 'A', mp), backup: fmtPort(p, g, 'B', mp) };
+    if (red === 'pair') return { g, main: fmtPort(p, 2 * g - 1, '', mp), backup: fmtPort(p, 2 * g, '', mp) };   // closed loop on the neighbour port (1→2, 3→4: Brompton)
+    if (red === 'port') return { g, main: fmtPort(p, g, '', mp), backup: 'R·' + fmtPort(p, g + N, '', mp) };
+    return { g, main: fmtPort(p, g, '', mp), backup: null };
   };
   // a piece continuing another screen's cable takes the number of the screen where the port starts
   // (cont: comes from another screen, next: goes on to another screen, off: cabinets before it on the cable, total: cabinets on the port)
   return chainInfo(p, s, 'data').map((ci, k) => {
     const rs = ci.own ? s : getSurface(p, ci.root.sid);
-    const g = (st[rs.id] || 1) + ownIndex(p, rs, 'data', ci.own ? k : ci.root.k);
+    const g = portG(st, rs, ownIndex(p, rs, 'data', ci.own ? k : ci.root.k));
     const l = lab(g);
     l.cont = !ci.own; l.next = !!ci.next; l.off = ci.index; l.total = ci.total;
     l.fromName = ci.prev ? (getSurface(p, ci.prev.split(':')[0]) || {}).name || '' : ''; l.toName = ci.next ? (getSurface(p, ci.next.split(':')[0]) || {}).name || '' : '';
@@ -2076,14 +3011,15 @@ export function surfaceStats(p, s) {
   if (s.kind === 'proj') return { tiles: 0, ports: 0, circuits: 0, wattsMax: 0, wattsAvg: 0, kg: 0 };
   const ti = tileInfo(s);
   const tiles = Math.max(0, ti.total);
+  const units = Math.max(0, screenUnits(s));   // custom cabinet shapes: power and weight pro rata of their area
   const pw = s.power || {};
   return {
     tiles,
     ports: ownChainCount(p, s, 'data'),
     circuits: ownChainCount(p, s, 'power'),
-    wattsMax: tiles * toNum(pw.wattsMax, 0),
-    wattsAvg: tiles * toNum(pw.wattsAvg, 0),
-    kg: tiles * toNum(pw.kg, 0)
+    wattsMax: units * toNum(pw.wattsMax, 0),
+    wattsAvg: units * toNum(pw.wattsAvg, 0),
+    kg: units * toNum(pw.kg, 0)
   };
 }
 
@@ -2101,6 +3037,7 @@ export function circuitStarts(p) {
 }
 
 export function cablingSummary(p) {
+  useProjectProcRefs(p && p.processor);
   const tot = { ports: 0, circuits: 0, wattsMax: 0, wattsAvg: 0, kg: 0, tiles: 0, per: {} };
   for (const s of p.surfaces) {
     const st = surfaceStats(p, s);
@@ -2109,11 +3046,29 @@ export function cablingSummary(p) {
   }
   const ppp = Math.max(1, toInt(p.processor.portsPerProc, 16));
   const red = p.processor.redundancy || 'none';
-  const mains = Math.max(tot.ports, portStarts(p).__total);
+  const last = portStarts(p).__total, mains = Math.max(tot.ports, last);
   tot.mainPorts = mains;
   tot.backupPorts = red === 'none' ? 0 : mains;
-  tot.mainProcs = red === 'pair' ? (mains ? procSlot(p.processor, mains).proc : 0) : red === 'port' ? Math.ceil(2 * mains / ppp) : Math.ceil(mains / ppp);
-  tot.backupProcs = red === 'processor' ? Math.ceil(mains / ppp) : 0;
+  // the processors needed to hold every port (never fewer, even when manual numbering stacks screens on the same ports:
+  // 1.50.251 counted up to the highest port number only, so 126 ports stacked on ports 1–15 gave « 2 processors »)
+  tot.mainProcs = !mains ? 0 : red === 'port' ? physSlot(p.processor, 2 * mains).proc : procSlot(p.processor, mains).proc;
+  tot.portClash = manualPortClashes(p).length;
+  // manual numbering with screens on the same ports: count what the automatic rules would need (one output per
+  // processor, no screen across two processors) — the manual port numbers cannot say how many processors the rig needs
+  if (tot.portClash && mains) {
+    const pa = { ...p, processor: { ...p.processor, autoNumber: true } }, tAuto = portStarts(pa).__total;
+    const nAuto = red === 'port' ? physSlot(pa.processor, 2 * tAuto).proc : procSlot(pa.processor, tAuto).proc;
+    if (nAuto > tot.mainProcs) tot.mainProcs = nAuto;
+  }
+  // v1.50.253: one media-server output per processor (rule on by default): never fewer processors than outputs feeding
+  // LED screens — also with manual numbering, where the ports alone do not say it
+  if (mains && p.processor.outPerProc !== false) {
+    const leds = new Set(p.surfaces.filter((s) => s.kind !== 'proj' && ownChainCount(p, s, 'data')).map((s) => s.id));
+    tot.ledOutputs = new Set((p.slices || []).filter((sl) => leds.has(sl.surfaceId)).map((sl) => sl.out)).size;
+    if (tot.ledOutputs > tot.mainProcs) { tot.mainProcs = tot.ledOutputs; tot.procsByOutputs = true; }
+  }
+  tot.backupProcs = red === 'processor' ? tot.mainProcs : 0;
+  void ppp;
   tot.procs = tot.mainProcs + tot.backupProcs;
   tot.effPortPx = effPortPx(p.processor);
   // load per phase (three-phase supply: circuits on L1 / L2 / L3 in turn)
@@ -2124,7 +3079,7 @@ export function cablingSummary(p) {
       if (s.kind === 'proj') continue;
       const w = toNum(p.power.basis === 'avg' ? (s.power.wattsAvg || s.power.wattsMax) : s.power.wattsMax, 0);
       const nums = circuitNumbers(p, s);
-      powerChain(s, p.power, p.cabling).circuits.forEach((c, k) => { const g = nums[k] ? nums[k].n : cs[s.id] + k; const ph = circuitPhase(p.power, g, p); tot.phaseW[ph ? +ph.slice(1) - 1 : hasDistros(p.power) ? 0 : (g - 1) % 3] += c.length * w; });
+      powerChain(s, p.power, p.cabling).circuits.forEach((c, k) => { const g = nums[k] ? nums[k].n : cs[s.id] + k; const ph = circuitPhase(p.power, g, p); tot.phaseW[ph ? +ph.slice(1) - 1 : hasDistros(p.power) ? 0 : (g - 1) % 3] += tileUnits(s, c) * w; });
     }
   }
   return tot;
@@ -2143,8 +3098,9 @@ export function animPeriod(st) {
   const a = st && st.anim;
   if (!a || !a.enabled) return null;
   const sp = Math.max(0.05, toNum(a.speed, 1));
-  if (a.type === 'blink') return 1 / sp;           // on/off pair
-  return 4 / sp;                                    // scan, bar, cross, sweep
+  if (a.type === 'blink') return 2 / sp;           // on/off pair
+  if (FX_PERIOD[a.type]) return FX_PERIOD[a.type] / sp;   // v1.50.310 effects (animfx.js)
+  return 8 / sp;                                    // scan, bar, cross, sweep (v1.50.311: twice as slow)
 }
 
 /**
@@ -2212,8 +3168,8 @@ const r4 = (v) => Math.round(v * 10000) / 10000 + 0;   // + 0: no -0
 // ------------------------------------------------------------------ 3D anchor point of a screen
 // The stage position of a screen is its centre; the anchor (centre or one of the 4 corners) is only how it is placed:
 // the inspector shows / edits the anchor position, rotations turn around it, the 3D gizmo sits on it.
-export const ANCHORS = ['c', 'tl', 'tr', 'bl', 'br'];
-const ANCHOR_SIGN = { c: [0, 0], tl: [-1, 1], tr: [1, 1], bl: [-1, -1], br: [1, -1] };
+export const ANCHORS = ['c', 't', 'b', 'l', 'r', 'tl', 'tr', 'bl', 'br'];   // v1.50.314: middle of each edge too (top / bottom / left / right)
+const ANCHOR_SIGN = { c: [0, 0], t: [0, 1], b: [0, -1], l: [-1, 0], r: [1, 0], tl: [-1, 1], tr: [1, 1], bl: [-1, -1], br: [1, -1] };
 /** Vector centre → anchor (m, world), from the screen's flat size and orientation (stage values st, default s.stage). */
 export function anchorOffset(p, s, a = (s.stage && s.stage.anchor) || 'c', st = s.stage) {
   const sg = ANCHOR_SIGN[a] || ANCHOR_SIGN.c;
@@ -2250,4 +3206,268 @@ export function getBrand() { return BRAND; }
 export function brandSig(esc, date, appVersion, sep = '<br>') {
   const b = BRAND;
   return `${b.logo ? `<img class="p2p-blogo" src="${b.logo}" alt="">` : ''}${b.name ? `<b class="p2p-bname">${esc(b.name)}</b>${sep}` : ''}${date} · Pixel2Pixel ${esc(appVersion || '')}`;
+}
+
+// ------------------------------------------------------------------ several compositions (v1.50.109)
+/**
+ * A project has one composition by default (p.composition + s.comp of every screen = the ACTIVE composition, read by all the
+ * code). When the user adds one, p.comps lists them all: [{ id, name, composition: { w, h, bg, … }, layout: { screenId: { x, y,
+ * rot, flip } } }] and p.compActive names the active one. Switching saves the active one into its entry and loads the other
+ * into p.composition / s.comp; screens absent from the active composition carry s.noComp (not drawn, not exported to it).
+ */
+const cloneJ = (v) => JSON.parse(JSON.stringify(v));
+export const compsOf = (p) => (Array.isArray(p.comps) && p.comps.length ? p.comps : null);
+export const activeComp = (p) => { const l = compsOf(p); return l ? l.find((c) => c.id === p.compActive) || l[0] : null; };
+export const inComp = (s) => !s.noComp;
+function snapComp(p) {
+  const layout = {};
+  for (const s of p.surfaces) if (!s.noComp) layout[s.id] = cloneJ(s.comp);
+  return { composition: cloneJ(p.composition), layout };
+}
+/** Turn the single composition into a list (first use of « new / duplicate »). */
+export function ensureComps(p, name = 'Composition') {
+  if (compsOf(p)) { if (!p.comps.some((c) => c.id === p.compActive)) p.compActive = p.comps[0].id; return; }
+  p.comps = [{ id: uid('cmp'), name, ...snapComp(p) }];
+  p.compActive = p.comps[0].id;
+}
+export function syncActiveComp(p) { const a = activeComp(p); if (a) Object.assign(a, snapComp(p)); }
+export function switchComp(p, id) {
+  if (!compsOf(p) || id === p.compActive) return false;
+  const n = p.comps.find((c) => c.id === id); if (!n) return false;
+  syncActiveComp(p);
+  p.composition = { ...p.composition, ...cloneJ(n.composition) };
+  for (const s of p.surfaces) {
+    const L = n.layout && n.layout[s.id];
+    if (L) { s.comp = { ...s.comp, ...cloneJ(L) }; delete s.noComp; } else s.noComp = true;
+  }
+  p.compActive = id;
+  return true;
+}
+/** New composition (empty, same size) or a copy of the active one, placed after it and made active. Returns it. */
+export function addComp(p, { name, duplicate = false } = {}) {
+  ensureComps(p); syncActiveComp(p);
+  const src = activeComp(p), i = p.comps.indexOf(src);
+  const c = { id: uid('cmp'), name: name || `Composition ${p.comps.length + 1}`, composition: cloneJ(p.composition), layout: duplicate ? cloneJ(src.layout) : {} };
+  p.comps.splice(i + 1, 0, c);
+  switchComp(p, c.id);
+  return c;
+}
+export function deleteComp(p, id) {
+  const l = compsOf(p); if (!l || l.length <= 1) return false;
+  if (id === p.compActive) switchComp(p, l[(l.findIndex((c) => c.id === id) + 1) % l.length].id);
+  p.comps = l.filter((c) => c.id !== id);
+  if (p.comps.length === 1) {                                         // back to a single composition: every screen in it again
+    for (const s of p.surfaces) if (s.noComp) delete s.noComp;
+    p.comps = []; delete p.compActive;
+  }
+  return true;
+}
+/** Screens in / out of the active composition (a screen added keeps its last position, or goes at the top left). */
+export function setInComp(p, ids, on) {
+  for (const s of p.surfaces) {
+    if (!ids.includes(s.id)) continue;
+    if (on) delete s.noComp; else if (compsOf(p)) s.noComp = true;
+  }
+}
+/**
+ * Send screens of the active composition to another one (same screens, never copied): their current position goes into the
+ * target's layout; move = they leave the active composition, otherwise they belong to both. Returns the number sent.
+ */
+export function sendToComp(p, ids, targetId, { move = true } = {}) {
+  ensureComps(p); syncActiveComp(p);
+  const tgt = p.comps.find((c) => c.id === targetId); if (!tgt || targetId === p.compActive) return 0;
+  tgt.layout = tgt.layout || {};
+  let n = 0;
+  for (const s of p.surfaces) if (ids.includes(s.id) && !s.noComp) { tgt.layout[s.id] = cloneJ(s.comp); if (move) s.noComp = true; n++; }
+  syncActiveComp(p);
+  return n;
+}
+/** New composition holding the given screens (moved out of the active one, or shared), made active. */
+export function compFromSelection(p, ids, { name, move = true } = {}) {
+  ensureComps(p); syncActiveComp(p);
+  const src = activeComp(p);
+  const c = addComp(p, { name });                                     // empty, active; screens keep their s.comp position
+  for (const s of p.surfaces) if (ids.includes(s.id)) delete s.noComp;
+  if (move && src && src.layout) for (const id of ids) delete src.layout[id];
+  syncActiveComp(p);
+  return c;
+}
+
+
+// ------------------------------------------------------------------ several synoptics (one per room…), v1.50.177
+/*
+ * p.syn is the open synoptic (all the synoptic code works on it). With several synoptics, p.syns lists them in order
+ * [{ id, name, data }] and p.synActive names the open one; its entry keeps data: null (its content is p.syn). Switching
+ * stores p.syn into its entry and takes the other out. Device definitions embedded in the project (defs) and model
+ * pictures (imgs) are shared: the open synoptic carries the union. A single synoptic keeps p.syns empty.
+ */
+export const synsOf = (p) => (Array.isArray(p.syns) && p.syns.length > 1 ? p.syns : null);
+export const activeSyn = (p) => { const l = synsOf(p); return l ? l.find((e) => e.id === p.synActive) || l[0] : null; };
+export function ensureSyns(p, name = 'Synoptique 1') {
+  if (synsOf(p)) { if (!p.syns.some((e) => e.id === p.synActive)) p.synActive = p.syns[0].id; return; }
+  p.syns = [{ id: uid('syn'), name: p.synName || name, data: null }];   // v1.50.324: the name given to the single synoptic
+  p.synActive = p.syns[0].id;
+}
+const mergeDefs = (a = [], b = []) => { const m = new Map(); for (const d of [...a, ...b]) if (d && d.id) m.set(d.id, d); return [...m.values()]; };
+export function switchSyn(p, id) {
+  const l = synsOf(p); if (!l || id === p.synActive) return false;
+  const n = l.find((e) => e.id === id), cur = activeSyn(p); if (!n || !n.data) return false;
+  const next = newSyn(n.data);
+  next.defs = mergeDefs(p.syn.defs, next.defs);
+  next.imgs = { ...(p.syn.imgs || {}), ...(next.imgs || {}) };
+  cur.data = p.syn; n.data = null;
+  p.syn = next; p.synActive = id;
+  return true;
+}
+/** Each synoptic's content ({ entry, syn, active }), in order; a single synoptic gives one item with entry null. */
+export function synSheets(p) {
+  const l = synsOf(p); if (!l) return [{ entry: null, syn: p.syn, active: true }];
+  return l.map((e) => (e.id === p.synActive ? { entry: e, syn: p.syn, active: true } : { entry: e, syn: e.data || newSyn(), active: false }));
+}
+/** Devices of every synoptic (racks hold devices of all the rooms). */
+export const allSynDevices = (p) => synSheets(p).flatMap((x) => x.syn.devices);
+/** The synoptic (content) that holds a device, or null. */
+export const synOfDevice = (p, devUid) => { const x = synSheets(p).find((y) => y.syn.devices.some((d) => d.uid === devUid)); return x ? x.syn : null; };
+/** A copy of a synoptic content with new ids for devices, links, zones, blocks and bundles (racks never point at the copy). */
+function remapSyn(data) {
+  const c = cloneJ(data), map = new Map(), nid = (old, pre) => { const v = pre + Math.random().toString(36).slice(2, 9); map.set(old, v); return v; };
+  for (const d of c.devices) d.uid = nid(d.uid, 'sd_');
+  for (const l of c.links) { l.uid = nid(l.uid, 'sl_'); for (const k of ['from', 'to']) if (l[k] && map.has(l[k].dev)) l[k] = { ...l[k], dev: map.get(l[k].dev) }; }
+  for (const z of c.groups || []) { z.uid = nid(z.uid, 'sz_'); z.devs = (z.devs || []).map((x) => map.get(x) || x); }
+  for (const z of c.groups || []) if (z.parent) { if (map.has(z.parent)) z.parent = map.get(z.parent); else delete z.parent; }   // v1.50.343: nested groups
+  for (const b of c.texts || []) b.uid = nid(b.uid, 'sb_');
+  delete c.variants; delete c.varBaseName;                         // v1.50.342: a copy starts from the version it was made from, alone
+  for (const z of c.groups || []) if (Array.isArray(z.texts)) z.texts = z.texts.map((x) => map.get(x) || x);   // v1.50.339: blocks of a zone
+  for (const b of c.bundles || []) { b.uid = nid(b.uid, 'sg_'); b.links = (b.links || []).map((x) => map.get(x) || x); }
+  // v1.50.337: the layouts kept per view follow the new ids
+  if (c.viewGeo) for (const g of Object.values(c.viewGeo)) for (const k of ['devices', 'links', 'bundles', 'groups', 'texts']) if (g && g[k]) g[k] = Object.fromEntries(Object.entries(g[k]).map(([u, v]) => [map.get(u) || u, v]));
+  return c;
+}
+/** New synoptic (empty, or a copy of the open one), placed after the open one and opened. Returns its entry. */
+export function addSyn(p, { name, duplicate = false, firstName } = {}) {
+  ensureSyns(p, firstName);
+  const i = p.syns.findIndex((e) => e.id === p.synActive);
+  const data = duplicate ? remapSyn(p.syn) : newSyn({ opts: cloneJ(p.syn.opts), layers: cloneJ(p.syn.layers), defs: [], meta: { ...p.syn.meta, title: '' } });
+  const e = { id: uid('syn'), name: name || `Synoptique ${p.syns.length + 1}`, data };
+  p.syns.splice(i + 1, 0, e);
+  switchSyn(p, e.id);
+  return e;
+}
+/** Deletes a synoptic: its devices leave the racks too. Back to a single synoptic when one is left. */
+export function deleteSyn(p, id) {
+  const l = synsOf(p); if (!l) return false;
+  const e = l.find((x) => x.id === id); if (!e) return false;
+  if (id === p.synActive) switchSyn(p, l[(l.indexOf(e) + 1) % l.length].id);
+  const gone = new Set((e.data ? e.data.devices : []).map((d) => d.uid));
+  for (const r of p.racks || []) {
+    r.items = r.items.filter((it) => !gone.has(it.dev));
+    for (const it of r.items) if (it.load) it.load = it.load.filter((x) => !gone.has(x.dev));
+    if (r.load) r.load = r.load.filter((x) => !gone.has(x.dev));
+  }
+  if (e.data) p.syn.defs = mergeDefs(e.data.defs, p.syn.defs);
+  p.syns = l.filter((x) => x.id !== id);
+  if (Array.isArray(p.xlinks)) { p.xlinks = p.xlinks.filter((x) => x.a.sheet !== id && x.b.sheet !== id); if (!p.xlinks.length) delete p.xlinks; }   // v1.50.343: renvois of that synoptic
+  if (p.syns.length === 1) { p.synName = p.syns[0].name; p.syns = []; delete p.synActive; delete p.xlinks; }   // v1.50.324: keeps its name (v1.50.343: no other synoptic to point at)
+  return true;
+}
+/** Moves a synoptic up / down in the list. */
+export function moveSyn(p, id, dir) {
+  const l = synsOf(p); if (!l) return false;
+  const i = l.findIndex((e) => e.id === id), j = i + dir; if (i < 0 || j < 0 || j >= l.length) return false;
+  [l[i], l[j]] = [l[j], l[i]]; return true;
+}
+
+
+/* ---------------------------------------------------------------- v1.50.199 — signal calculator
+ * Pixel clock of a video signal (CVT reduced blanking v1 / v2, or the CTA timing of the standard formats), what each
+ * input connector can carry, and which LED processors take it (inputs, max width / height, load capacity). */
+export const VIDEO_CONNS = [
+  // kind: tmds = clock limit (MHz, × 1.25 in 10 bit / 1.5 in 12 bit, 4:2:2 at no extra cost); bw = data rate (Gbit/s after
+  // encoding, bits per pixel × clock); sdi = standard raster (active pixels per second, width / height / fps limits)
+  { id: 'dvi', label: 'DVI single link', kind: 'tmds', mhz: 165, bits: [8] },
+  { id: 'dvidl', label: 'DVI dual link', kind: 'tmds', mhz: 330, bits: [8] },
+  { id: 'hdmi14', label: 'HDMI 1.3 / 1.4', kind: 'tmds', mhz: 340, bits: [8, 10, 12] },
+  { id: 'hdmi20', label: 'HDMI 2.0', kind: 'tmds', mhz: 600, bits: [8, 10, 12] },
+  { id: 'hdmi21', label: 'HDMI 2.1 (FRL 48G, sans DSC)', kind: 'bw', gbps: 42.67, bits: [8, 10, 12] },
+  { id: 'dp11', label: 'DisplayPort 1.1 (HBR)', kind: 'bw', gbps: 8.64, bits: [8, 10, 12] },
+  { id: 'dp12', label: 'DisplayPort 1.2 (HBR2)', kind: 'bw', gbps: 17.28, bits: [8, 10, 12] },
+  { id: 'dp14', label: 'DisplayPort 1.4 (HBR3, sans DSC)', kind: 'bw', gbps: 25.92, bits: [8, 10, 12] },
+  { id: 'sdi3g', label: '3G-SDI', kind: 'sdi', w: 2048, h: 1080, fps: 60, pps: 1920 * 1080 * 60 },
+  { id: 'sdi6g', label: '6G-SDI', kind: 'sdi', w: 4096, h: 2160, fps: 30, pps: 4096 * 2160 * 30 },
+  { id: 'sdi12g', label: '12G-SDI', kind: 'sdi', w: 4096, h: 2160, fps: 60, pps: 4096 * 2160 * 60 }
+];
+const CONN_RX = [[/hdmi\s*2\.1/i, 'hdmi21'], [/hdmi\s*2(\.0)?\b/i, 'hdmi20'], [/hdmi/i, 'hdmi14'], [/dp\s*1\.4|displayport\s*1\.4/i, 'dp14'], [/dp\s*1\.2|displayport\s*1\.2/i, 'dp12'], [/dp|displayport/i, 'dp11'],
+  [/12g/i, 'sdi12g'], [/6g/i, 'sdi6g'], [/3g|sdi/i, 'sdi3g'], [/dvi[-\s]*(d)?l|dual/i, 'dvidl'], [/dvi/i, 'dvi']];
+/** « HDMI 2.0×3; DP 1.2 | HDMI 2.1 » -> [[{ id, n, label }], …] : one list per input card option (« | »). */
+export function parseInputs(txt) {
+  if (!txt) return [];
+  return String(txt).split('|').map((opt) => opt.split(/[;,+]/).map((x) => x.trim()).filter(Boolean).map((x) => {
+    const m = x.match(/[×x*]\s*(\d+)\s*$/), n = m ? +m[1] : 1, name = m ? x.slice(0, m.index).trim() : x;
+    const hit = CONN_RX.find(([rx]) => rx.test(name));
+    return { id: hit ? hit[1] : null, n, label: name };
+  })).filter((o) => o.length);
+}
+/** Timing of a signal: { hTot, vTot, clock (MHz), std } — CVT-RB (v1: 160 px of horizontal blanking, v2: 80), vertical
+ *  blanking ≥ 460 µs; 'cta' = the CTA-861 timing of 1920 × 1080 / 3840 / 4096 × 2160 (else CVT-RB). */
+export function videoTiming(w, h, fps, mode = 'rb') {
+  w = Math.max(1, Math.round(w)); h = Math.max(1, Math.round(h)); fps = Math.max(1, +fps || 60);
+  if (mode === 'cta') {
+    const std = [[1920, 1080, 2200, 1125], [1280, 720, 1650, 750], [3840, 2160, 4400, 2250], [4096, 2160, 4400, 2250]].find(([a, b]) => a === w && b === h);
+    if (std && [23.98, 24, 25, 29.97, 30, 50, 59.94, 60].some((f) => Math.abs(f - fps) < 0.02)) {
+      let [, , ht, vt] = std;
+      if (Math.abs(fps - 25) < 0.02 || Math.abs(fps - 50) < 0.02) ht = w === 1920 ? 2640 : w === 1280 ? 1980 : 5280;
+      if (fps < 31 && w === 1920) ht = Math.abs(fps - 25) < 0.02 ? 2640 : Math.abs(fps - 24) < 0.03 || Math.abs(fps - 23.98) < 0.03 ? 2750 : 2200;
+      return { hTot: ht, vTot: vt, clock: ht * vt * fps / 1e6, std: true };
+    }
+    mode = 'rb';
+  }
+  const hb = mode === 'rb2' ? 80 : 160, minV = mode === 'rb2' ? 15 : 14;
+  const hPeriod = (1 / fps - 460e-6) / h;                       // seconds per line, before the blanking lines
+  const vbi = Math.max(minV, Math.ceil(460e-6 / Math.max(1e-9, hPeriod)));
+  const hTot = w + hb, vTot = h + vbi;
+  let clock = hTot * vTot * fps / 1e6;
+  clock = mode === 'rb2' ? Math.ceil(clock * 1000) / 1000 : Math.ceil(clock * 4) / 4;
+  return { hTot, vTot, clock, std: false };
+}
+/** Can this connector carry W × H at fps / bit depth? { ok, sub (4:2:2 needed), why } */
+export function connFits(c, w, h, fps, bits, tm) {
+  if (c.kind === 'sdi') {
+    if (w > c.w || h > c.h) return { ok: false, why: 'size' };
+    if (fps > c.fps + 0.05) return { ok: false, why: 'fps' };
+    if (w * h * fps > c.pps * 1.001) return { ok: false, why: 'rate' };
+    return { ok: true, sub: true, sdi: true };
+  }
+  if (!c.bits.includes(bits)) return { ok: false, why: 'bits' };
+  if (c.kind === 'tmds') {
+    const k = bits === 10 ? 1.25 : bits === 12 ? 1.5 : 1;
+    if (tm.clock * k <= c.mhz) return { ok: true };
+    if (c.id !== 'dvi' && c.id !== 'dvidl' && tm.clock <= c.mhz && bits > 8) return { ok: true, sub: true };   // 4:2:2 carries 10 / 12 bit at the 8-bit clock
+    return { ok: false, why: 'clock' };
+  }
+  const rate = tm.clock * 3 * bits / 1000;                       // Gbit/s, RGB 4:4:4
+  if (rate <= c.gbps) return { ok: true, rate };
+  if (rate * 2 / 3 <= c.gbps) return { ok: true, sub: true, rate };
+  return { ok: false, why: 'rate', rate };
+}
+/** Processors that take the signal: inputs (if known), max width / height (if known), units by load capacity. */
+export function procAdvice(w, h, fps, bits, tm, refs = PROC_REFS) {
+  const px = w * h, out = [];
+  for (const r of refs) {
+    const fam = PROCESSORS[r.family] || PROCESSORS.Generic;
+    const f = (portCapacity({ type: r.family, fps, bitDepth: bits }).px || 1) / Math.max(1, portCapacity({ type: r.family, fps: 60, bitDepth: 8 }).px || 1);
+    const cap = r.maxPx > 0 ? r.maxPx * f : 0;
+    const units = cap ? Math.ceil(px / cap) : null;
+    const portPx = portCapacity({ type: r.family, fps, bitDepth: bits }).px, ports = Math.ceil(px / Math.max(1, portPx));
+    const totalPorts = Math.max(r.eth || 0, (r.fibre && r.fibre.ports) || 0);
+    const opts = parseInputs(r.inputs);
+    let fit = null;
+    if (opts.length) {
+      fit = [];
+      for (const opt of opts) for (const i of opt) { const c = VIDEO_CONNS.find((x) => x.id === i.id); if (!c) continue; const ok = connFits(c, w, h, fps, bits, tm); if (ok.ok && !fit.some((x) => x.c.id === c.id)) fit.push({ c, ...ok, n: i.n }); }
+    }
+    const sizeOk = !(r.maxW && w > r.maxW) && !(r.maxH && h > r.maxH);
+    out.push({ r, units, cap: Math.round(cap), ports, portPx, totalPorts, fit, sizeOk, known: opts.length > 0, fam: fam.label });
+  }
+  const score = (o) => (o.units == null ? 9 : o.units > 1 ? 3 + o.units : 0) + (o.known ? (o.fit.length && o.sizeOk ? 0 : 20) : 2) + (o.ports > o.totalPorts ? 5 : 0);
+  return out.sort((a, b) => score(a) - score(b) || (a.r.maxPx || 1e12) - (b.r.maxPx || 1e12));
 }

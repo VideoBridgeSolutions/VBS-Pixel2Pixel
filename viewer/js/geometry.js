@@ -9,7 +9,7 @@ const D2R = Math.PI / 180;
  * Walks along "a" with front "f", normalises the chord onto the a axis and centres on half the arc length.
  * Returns stations { a, f, na, nf } at every cut.
  */
-function bentProfile(L, A) {
+export function bentProfile(L, A) {
   const n = L.length;
   const heads = [0];
   for (let i = 1; i < n; i++) heads.push(heads[i - 1] + ((A[i - 1] || 0) * D2R));
@@ -154,4 +154,78 @@ export function surfaceWorld(p, s) {
     facets.push({ x0, y0, x1, y1, p00: near(x0, y0), p10: near(x1, y0), p01: near(x0, y1) });
   }
   return { facets };
+}
+
+/**
+ * World point and outward normal of a screen at (u, v): u 0 → 1 across its pixels (left → right as mapped), v 0 → 1
+ * bottom → top. Works for flat, bent (joints / uniform) and rail screens (360° cylinders included). The normal points to
+ * the front (where the image is seen); null for an unknown rail.
+ */
+export function surfaceFrame(p, s, u, v = 0.5) {
+  const st = s.stage || {};
+  const rail = st.rail ? ((p.stage && p.stage.rails) || []).find((r) => r.id === st.rail) : null;
+  if (st.rail && !rail) return null;
+  const g = surfaceGeometry(p, s, rail);
+  const n = g.pos.length / 3;
+  let nv = 1; while (nv < n && Math.abs(g.uv[nv * 2] - g.uv[0]) < 1e-9) nv++;
+  const nh = n / nv;
+  // vertex normal: cross of the local u and v directions (facet tangents), oriented like the front of a flat screen
+  const P = (k) => [g.pos[k * 3], g.pos[k * 3 + 1], g.pos[k * 3 + 2]];
+  const U = (k) => g.uv[k * 2], V = (k) => g.uv[k * 2 + 1];
+  const seg = (vals, x) => { for (let i = 0; i < vals.length - 1; i++) { const a = vals[i], b = vals[i + 1]; if ((x >= Math.min(a, b) - 1e-9 && x <= Math.max(a, b) + 1e-9) && Math.abs(b - a) > 1e-12) return [i, (x - a) / (b - a)]; } return x <= Math.min(vals[0], vals[vals.length - 1]) ? (vals[0] < vals[vals.length - 1] ? [0, 0] : [vals.length - 2, 1]) : (vals[0] < vals[vals.length - 1] ? [vals.length - 2, 1] : [0, 0]); };
+  const lerp = (a, b, k) => a.map((x, i) => x + (b[i] - x) * k);
+  const [i, ku] = seg(Array.from({ length: nh }, (_, q) => U(q * nv)), u);
+  const [j, kv] = seg(Array.from({ length: nv }, (_, q) => V(i * nv + q)), v);
+  const at = (ii, jj) => P(ii * nv + jj);
+  const top = lerp(at(i, j), at(i + 1, j), ku), bot = lerp(at(i, j + 1), at(i + 1, j + 1), ku);
+  const pt = lerp(top, bot, kv);
+  // tangents: along u (towards growing u) and along v (towards growing v)
+  const du = U((i + 1) * nv) - U(i * nv) >= 0 ? 1 : -1, dvs = V(i * nv + j + 1) - V(i * nv + j) >= 0 ? 1 : -1;
+  const tu = lerp(at(i + 1, j), at(i, j), 0).map((x, q) => (x - at(i, j)[q]) * du);
+  const tv = at(i, j + 1).map((x, q) => (x - at(i, j)[q]) * dvs);
+  // front normal = tu × tv (right × up, as a flat screen: cross([1,0,0],[0,1,0]) = +z)
+  let nn = [tu[1] * tv[2] - tu[2] * tv[1], tu[2] * tv[0] - tu[0] * tv[2], tu[0] * tv[1] - tu[1] * tv[0]];
+  const l = Math.hypot(...nn) || 1; nn = nn.map((x) => x / l);
+  let R, T;
+  if (rail) { R = rotYXZ(0, +rail.ry || 0, 0); T = [+rail.x || 0, 0, +rail.z || 0]; }
+  else { R = rotYXZ(+st.rx || 0, +st.ry || 0, +st.rz || 0); T = [+st.x || 0, +st.y || 0, +st.z || 0]; }
+  const rot = (x) => [R[0] * x[0] + R[1] * x[1] + R[2] * x[2], R[3] * x[0] + R[4] * x[1] + R[5] * x[2], R[6] * x[0] + R[7] * x[1] + R[8] * x[2]];
+  const w = rot(pt);
+  return { P: [w[0] + T[0], w[1] + T[1], w[2] + T[2]], N: rot(nn) };
+}
+/** Screen bent around a vertical axis (rail, uniform 'h' curve or column joints): flat blend placement does not apply. */
+export function isCurvedH(s) {
+  const st = (s && s.stage) || {};
+  if (st.rail) return true;
+  if (st.curve === 'h' && Math.abs(+st.curveDeg || 0) > 1e-4) return true;
+  if (st.curve === 'joints' && (st.jh || []).some((a) => Math.abs(+a || 0) > 1e-4)) return true;
+  return false;
+}
+
+/**
+ * v1.50.321 — 3D placement of one piece of a bent screen (« plusieurs modèles » / Séparer): the piece keeps its place
+ * on the curve instead of being laid on the flat plane of the original. box = piece rectangle in the original screen
+ * (LED px). Returns { x, y, z, rx, ry, rz, jh, jv } (joint angles cut to the piece's cabinets) or null (flat screen,
+ * screen on a rail, cut off the cabinet grid).
+ */
+export function pieceStage(p, s0, box) {
+  const st = s0.stage || {};
+  if (!st.placed || st.rail || st.curve !== 'joints' || !isCurvedH(s0) && !(st.jv || []).some((a) => Math.abs(+a || 0) > 1e-4)) return null;
+  const ti = M.tileInfo(s0);
+  if (!(ti.tw > 0 && ti.th > 0) || box.x % ti.tw || box.w % ti.tw || box.y % ti.th || box.h % ti.th) return null;
+  const c0 = box.x / ti.tw, nc = box.w / ti.tw, r0 = box.y / ti.th, nr = box.h / ti.th;
+  const cut = (arr, from, n) => Array.from({ length: Math.max(0, n - 1) }, (_, i) => +((arr || [])[from + i]) || 0);
+  const W = s0.w, H = s0.h;
+  const F = (px, py) => surfaceFrame(p, s0, px / W, 1 - py / H);
+  const um = box.x + box.w / 2, vm = box.y + box.h / 2;
+  const c = F(um, vm), L = F(box.x, vm), Rr = F(box.x + box.w, vm), T = F(um, box.y), B = F(um, box.y + box.h);
+  if (!c || !L || !Rr || !T || !B) return null;
+  const sub = (a, b) => a.map((v, i) => v - b[i]), dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const nrm = (a) => { const l = Math.hypot(...a) || 1; return a.map((v) => v / l); };
+  const x = nrm(sub(Rr.P, L.P));
+  let y = sub(T.P, B.P); y = nrm(sub(y, x.map((v) => v * dot(x, y))));
+  const z = [x[1] * y[2] - x[2] * y[1], x[2] * y[0] - x[0] * y[2], x[0] * y[1] - x[1] * y[0]];
+  const e = M.stageEuler([[x[0], y[0], z[0]], [x[1], y[1], z[1]], [x[2], y[2], z[2]]]);
+  const r3 = (v) => { const q = Math.round(v * 1000) / 1000; return q === 0 ? 0 : q; };
+  return { x: r3(c.P[0]), y: r3(c.P[1]), z: r3(c.P[2]), rx: e.rx, ry: e.ry, rz: e.rz, jh: cut(st.jh, c0, nc), jv: cut(st.jv, r0, nr) };
 }

@@ -11,6 +11,8 @@ import { buildMappedGeometry, thinNormal } from './meshmap.js';
 import { StageFX, personGeometry } from './stagefx.js';
 import { ProjectorLayer } from './projview.js';
 import * as P from './projectors.js';
+import { cutMaskCanvas } from './cutmask.js';
+import { cabStructure } from './panels.js';
 import { nodeObjects, applyHidden } from './modelwizard.js';
 import { pickFirst } from './pickbvh.js';
 import { buildProxy, disposeProxy } from './modelproxy.js';
@@ -26,18 +28,30 @@ export { surfaceGeometry, screenGeometry, railGeometry };
 export const liveSourceOf = M.liveSourceOf;
 
 /** UV matrix: screen uv (u →, v ↑) -> source texture coords. comp: the screen's Input Selection in the composition-sized frame. */
-export function liveUvMatrix(p, s, mode, flipY) {
+export function liveUvMatrix(p, s, mode, flipY, feed = null) {
   const m3 = new THREE.Matrix3();
   let f;
   if (mode === 'full') f = (u, v) => [u, 1 - v];
-  else {
+  else if (mode === 'feed' && feed) {
+    // feed mapping (v1.50.159): the screen shows the zone (x, y, w, h) of a media of mw × mh, turned / mirrored
+    const r = ((feed.rot % 360) + 360) % 360, swap = r === 90 || r === 270;
+    const lw = swap ? feed.h : feed.w, lh = swap ? feed.w : feed.h;
+    const cx = feed.x + feed.w / 2, cy = feed.y + feed.h / 2;
+    const c = Math.round(Math.cos(r * D2R)), sn = Math.round(Math.sin(r * D2R));
+    f = (u, v) => {
+      let x = (u - 0.5) * lw; const y = (0.5 - v) * lh;
+      if (feed.flip) x = -x;
+      return [(cx + x * c - y * sn) / feed.mw, (cy + x * sn + y * c) / feed.mh];
+    };
+  } else {
     const r = ((s.comp.rot % 360) + 360) % 360, swap = r === 90 || r === 270;
-    const bw = swap ? s.h : s.w, bh = swap ? s.w : s.h;
+    const cs = M.compScale(s), cz = M.compSize(s);
+    const bw = swap ? cz.h : cz.w, bh = swap ? cz.w : cz.h;
     const cx = s.comp.x + bw / 2, cy = s.comp.y + bh / 2;
     const c = Math.round(Math.cos(r * D2R)), sn = Math.round(Math.sin(r * D2R));
     const CW = p.composition.w, CH = p.composition.h;
     f = (u, v) => {
-      let x = u * s.w - s.w / 2; const y = (1 - v) * s.h - s.h / 2;
+      let x = (u * s.w - s.w / 2) * cs.sx; const y = ((1 - v) * s.h - s.h / 2) * cs.sy;
       if (s.comp.flip) x = -x;
       return [(cx + x * c - y * sn) / CW, (cy + x * sn + y * c) / CH];
     };
@@ -46,6 +60,68 @@ export function liveUvMatrix(p, s, mode, flipY) {
   const [s00, t00] = T(0, 0), [s10, t10] = T(1, 0), [s01, t01] = T(0, 1);
   m3.set(s10 - s00, s01 - s00, s00, t10 - t00, t01 - t00, t00, 0, 0, 1);
   return m3;
+}
+
+// v1.50.318 — LED pixels view (see syncLedView)
+const LED_GLSL = `
+uniform float ledOn; uniform float ledMode; uniform vec2 ledRes; uniform vec2 ledTile; uniform vec2 ledPitch; uniform vec2 ledCab;
+uniform vec2 ledDie; uniform float ledTr; uniform float ledStrip; uniform float ledFrame; uniform vec2 ledMod; uniform float ledSeam; uniform vec4 ledPb;
+float ledAA(float hw, float aa, float v) { return smoothstep(hw + aa, hw - aa, v); }
+float ledLod(vec2 pc) { vec2 fw = fwidth(pc); return ledMode > 1.5 ? 1.0 : 1.0 - smoothstep(0.12, 0.34, max(fw.x, fw.y)); }
+vec3 ledStruct(vec2 pc, out float strip, out float die) {   // x: frame/seam, y: power box, z: unused
+  vec2 d = (fract(pc) - 0.5) * ledPitch;
+  vec2 aa = fwidth(pc) * ledPitch * 0.75 + 1e-4;   // from the continuous pixel coordinate (fract() jumps at cell edges)
+  vec2 q = vec2(ledAA(ledDie.x * 0.5, aa.x, abs(d.x)), ledAA(ledDie.y * 0.5, aa.y, abs(d.y)));
+  die = q.x * q.y;
+  strip = ledTr > 0.0 ? ledAA(ledStrip * 0.5, aa.y, abs(d.y)) : 1.0;
+  vec2 mm = mod(pc, ledTile) * ledPitch;
+  float e = min(min(mm.x, ledCab.x - mm.x), min(mm.y, ledCab.y - mm.y));
+  float st = ledFrame > 0.0 ? ledAA(ledFrame, aa.x, e) : 0.0;
+  if (ledMod.x > 0.0) { float f = mod(mm.x, ledMod.x); st = max(st, ledAA(ledSeam * 0.5, aa.x, min(f, ledMod.x - f))); }
+  if (ledMod.y > 0.0) { float f = mod(mm.y, ledMod.y); st = max(st, ledAA(ledSeam * 0.5, aa.y, min(f, ledMod.y - f))); }
+  float pb = 0.0;
+  if (ledPb.z > 0.0) { vec2 a = smoothstep(ledPb.xy - aa, ledPb.xy + aa, mm) * smoothstep(ledPb.xy + ledPb.zw + aa, ledPb.xy + ledPb.zw - aa, mm); pb = a.x * a.y; }
+  return vec3(st, pb, 0.0);
+}
+`;
+const LED_FRONT = `
+if (ledOn > 0.5) {
+  vec2 pc = vMapUv * ledRes;
+  float lod = ledLod(pc);
+  if (lod > 0.002) {
+    vec2 cellUv = (floor(pc) + 0.5) / ledRes;
+    vec3 col = textureLod(map, cellUv, 0.0).rgb;
+    if (animOn > 0.5) { vec4 anC = textureLod(animMap, cellUv, 0.0); col = mix(col, anC.rgb, anC.a); }
+    float strip, die;
+    vec3 sc = ledStruct(pc, strip, die);
+    // v1.50.319: from the front the LED bars run over the frame (the cabinets are seamless); the frame and the module
+    // seams are BEHIND, dark metal seen only through the gaps between the bars
+    float emit = die * strip;
+    vec3 gapBack = vec3(0.028, 0.03, 0.033);
+    vec3 base = mix(gapBack, vec3(0.012), strip);
+    vec3 outc = mix(base, col, emit);
+    float solid = max(max(strip, sc.x), emit);
+    if (ledTr > 0.0 && lod > 0.97 && solid < 0.5) discard;   // see-through only once the LEDs are fully drawn (no half-open band while zooming)
+    diffuseColor.rgb = mix(diffuseColor.rgb, outc, lod);
+  }
+}`;
+const LED_SHELL = `
+if (ledOn > 0.5 && ledTr > 0.0) {
+  vec2 pc = vUv * ledRes;
+  if (ledLod(pc) > 0.97) {
+    float strip, die;
+    vec3 sc = ledStruct(pc, strip, die);
+    float solid = max(max(strip, sc.x), sc.y);
+    if (solid < 0.5) discard;
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.05, 0.055, 0.06), sc.y);   // power box: darker block behind the bars
+    diffuseColor.rgb *= mix(1.0, 0.45, sc.x * (1.0 - sc.y));   // frame / seams: dark metal (the louvres and frame are black-finished)
+  }
+}`;
+function ledUniforms() {
+  return { ledOn: { value: 0 }, ledMode: { value: 1 }, ledRes: { value: new THREE.Vector2(1, 1) }, ledTile: { value: new THREE.Vector2(1, 1) },
+    ledPitch: { value: new THREE.Vector2(1, 1) }, ledCab: { value: new THREE.Vector2(1, 1) }, ledDie: { value: new THREE.Vector2(0.5, 0.5) },
+    ledTr: { value: 0 }, ledStrip: { value: 1 }, ledFrame: { value: 0 }, ledMod: { value: new THREE.Vector2(0, 0) }, ledSeam: { value: 0 },
+    ledPb: { value: new THREE.Vector4(0, 0, 0, 0) } };
 }
 
 export class Stage3D {
@@ -87,6 +163,7 @@ export class Stage3D {
     this.motionRoot = new THREE.Group(); this.motionRoot.name = 'motion'; this.scene.add(this.motionRoot);   // virtual limits of motorised items (editor only)
     this.peopleRoot = new THREE.Group(); this.peopleRoot.name = 'people'; this.scene.add(this.peopleRoot);
     this.people = new Map();    // id -> { mesh, outline, key }
+    this.humanTpl = null; this.loadHumanTpl();   // v1.50.232: sculpted, dressed figure (assets/human/silhouette.glb) when shipped
     this.projLayer = new ProjectorLayer(this);
     this.buildReference();
 
@@ -119,6 +196,7 @@ export class Stage3D {
       if (moved > 4) return;
       if (e.button === 2) { if (!this.meshPick && this.h.contextMenu) this.h.contextMenu(this.pick(e), e); return; }
       if (e.button !== 0) return;
+      if (this.eyePick) { const pt = this.floorPoint(e); if (pt) { const cb = this.eyePick; this.endEyePick(); if (cb) cb(pt); else this.eyeAt(pt, { keepDir: true }); } return; }
       if (this.meshPick) { const hit = this.pickMesh(e); if (hit) { const cb = this.meshPick; this.endMeshPick(); cb(hit); } else if (this.h.onMeshPickMiss) this.h.onMeshPickMiss(this.pick(e)); return; }
       if (this.gizmoAxisHover()) return;
       const pjid = this.pickProjector(e);
@@ -129,10 +207,12 @@ export class Stage3D {
       this.h.select(id ? [id] : [], e.shiftKey || e.metaKey || e.ctrlKey);
     });
     canvas.addEventListener('pointermove', (e) => { if (this.meshPick && !this.down) this.hoverMesh(e); });
-    canvas.addEventListener('dblclick', (e) => { const id = this.pick(e); if (id) this.frame([id]); });
+    canvas.addEventListener('dblclick', (e) => { if (this.eyePick) return; if (this.eye) { const pt = this.floorPoint(e); if (pt) this.eyeAt(pt, { keepDir: true }); return; } const id = this.pick(e); if (id) this.frame([id]); });
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
-    new ResizeObserver(() => this.resize()).observe(canvas);
+    new ResizeObserver(() => { this.resize(); this.poke(); }).observe(canvas);
+    for (const ev of ['pointerdown', 'pointermove', 'wheel', 'pointerup']) canvas.addEventListener(ev, () => this.poke(), { passive: true });
+    window.addEventListener('keydown', () => this.poke(), { passive: true });
     this.loop = this.loop.bind(this);
   }
 
@@ -186,9 +266,19 @@ export class Stage3D {
     if (this.fx) this.fx.resize(w, h, dpr);
   }
 
+  /** Something just happened in the view (pointer, wheel, keys, project change): full frame rate for a while. */
+  poke() { this.lastInput = performance.now(); }
   loop() {
     if (!this.active) return;
     requestAnimationFrame(this.loop);
+    // frame budget: hidden behind the synoptic / racks / a full editor → no frame; a dialog above → 5 fps; nothing moving
+    // for 1.5 s (no input, no camera move, no animation, no live video) → 10 fps; otherwise every frame
+    const now0 = performance.now(), mode = this.h.renderMode ? this.h.renderMode() : 'full';
+    if (mode === 'off') return;
+    const idle = mode !== 'busy' && !this.anim && !this.pov && !this.eye && now0 - (this.lastInput || 0) > 1500;
+    const gap = mode === 'slow' ? 200 : idle ? 100 : 0;
+    if (gap && now0 - (this.lastFrame || 0) < gap) return;
+    this.lastFrame = now0; this.frameNo = (this.frameNo || 0) + 1;
     if (this.anim) {
       const A = this.anim;
       const k = Math.min(1, (performance.now() - A.t0) / A.dur);
@@ -252,6 +342,7 @@ export class Stage3D {
     on = !!on;
     if (on === this.isOrtho) return;
     if (this.pov) this.setPov(null);
+    if (this.eye && on) this.exitEye(false);
     this.anim = null;
     const tg = this.orbit.target, from = this.camera;
     const dir = from.position.clone().sub(tg); const dist = Math.max(0.1, dir.length()); dir.normalize();
@@ -328,7 +419,7 @@ export class Stage3D {
     let geo = null;
     if (D.on) {
       let w = +D.w || 12, d = +D.d || 8, x = +D.x || 0, z = +D.z || 0;
-      const h = Math.max(0.02, +D.h || 0);
+      const h = Math.max(0.02, +D.h || 0), y0 = +D.y || 0;   // v1.50.314: base height of the deck (below 0 too: a stage under the 0 of the venue)
       if (D.auto) {
         const b = new THREE.Box3();
         for (const e of this.screens.values()) if (e.group.visible) b.expandByObject(e.front);
@@ -339,12 +430,12 @@ export class Stage3D {
           z = b.min.z + d / 2 - 0.5;
         }
       }
-      geo = { w: Math.round(w * 100) / 100, d: Math.round(d * 100) / 100, h, x, z };
+      geo = { w: Math.round(w * 100) / 100, d: Math.round(d * 100) / 100, h, x, z, y0 };
     }
     const col = D.color || (rr.tech && rr.deckColor) || '#3a3e47';
     const line = rr.tech ? (rr.techLine || '#1b1e24') : '#5a6070';
     const key = JSON.stringify([geo, col, line]);
-    this.deckBox = geo ? { x0: geo.x - geo.w / 2, x1: geo.x + geo.w / 2, z0: geo.z - geo.d / 2, z1: geo.z + geo.d / 2, h: geo.h } : null;
+    this.deckBox = geo ? { x0: geo.x - geo.w / 2, x1: geo.x + geo.w / 2, z0: geo.z - geo.d / 2, z1: geo.z + geo.d / 2, h: geo.y0 + geo.h } : null;   // h = height of the top
     if (key === this.deckKey) return;
     this.deckKey = key;
     if (this.deck) { this.scene.remove(this.deck); this.deck.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); }); this.deck = null; }
@@ -354,7 +445,7 @@ export class Stage3D {
     const mesh = new THREE.Mesh(bx, new THREE.MeshStandardMaterial({ color: col, roughness: 0.92 }));
     const edges = new THREE.LineSegments(new THREE.EdgesGeometry(bx), new THREE.LineBasicMaterial({ color: line, transparent: true, opacity: 0.9 }));
     g.add(mesh, edges);
-    g.position.set(geo.x, (geo.h - 0.004) / 2, geo.z);
+    g.position.set(geo.x, geo.y0 + (geo.h - 0.004) / 2, geo.z);
     this.deck = g;
     this.scene.add(g);
   }
@@ -377,6 +468,20 @@ export class Stage3D {
 
   // ------------------------------------------------------------------ technical view labels
   /** Name tag (name · pixels · metres) above every visible screen when stage.render.labels is on. */
+  /** v1.50.258: live symmetry axis: a thin vertical plane at X = axis (green, see-through). */
+  syncSymAxis(p) {
+    const y = p.symmetry || {}, on = !!y.on, x = +y.axis3d || 0;
+    if (!on) { if (this.symAxis) this.symAxis.visible = false; return; }
+    if (!this.symAxis) {
+      const g = new THREE.Group();
+      const pl = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ color: 0x2fe6a0, transparent: true, opacity: 0.08, side: THREE.DoubleSide, depthWrite: false }));
+      pl.rotation.y = Math.PI / 2; pl.scale.set(40, 20, 1); pl.position.y = 10;
+      const ln = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0, -20), new THREE.Vector3(0, 0, 20)]), new THREE.LineDashedMaterial({ color: 0x2fe6a0, dashSize: 0.3, gapSize: 0.2 }));
+      ln.computeLineDistances(); ln.position.y = 0.01;
+      g.add(pl, ln); g.renderOrder = 5; this.symAxis = g; this.scene.add(g);
+    }
+    this.symAxis.visible = true; this.symAxis.position.x = x;
+  }
   syncLabels(p) {
     const rr = (p.stage && p.stage.render) || {};
     const on = !!rr.labels;
@@ -451,8 +556,7 @@ export class Stage3D {
       g.add(g1, g10);
     }
     if (st.axes) { const ax = new THREE.AxesHelper(2); ax.position.y = 0.01; g.add(ax); }
-    if (st.human) {
-      // 1.80 m silhouette for scale
+    if (false) {   // v1.50.230: the 1.80 m silhouette is a person of the scene (stage.people, ref: true) — see syncPeople
       const mat = new THREE.MeshStandardMaterial({ color: st.render && st.render.tech ? (st.render.techHuman || 0x3b3e44) : 0x8a93a6, roughness: 0.8 });
       const man = new THREE.Group(); man.name = 'human';
       const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.19, 0.78, 6, 16), mat); body.position.y = 1.0; body.scale.z = 0.62;
@@ -477,7 +581,7 @@ export class Stage3D {
   }
 
   // ------------------------------------------------------------------ project sync
-  sync() {
+  sync() { this.poke();
     this.syncCount = (this.syncCount || 0) + 1;   // scene extent recomputed for the depth range
     const p = this.h.getProject();
     const st = p.stage;
@@ -506,6 +610,7 @@ export class Stage3D {
       e.back.visible = st.backs !== false;
       if (e.tline) { e.tline.visible = !!rr.tech; if (rr.tech) e.tline.material.color.set(rr.techLine || '#1b1e24'); }
       this.syncReceiver(e, s, st);
+      this.syncLedView(e, s, rr);
       if (e.front.material.color) e.front.material.color.setScalar(Math.max(0.1, st.glow ?? 1));
     }
     for (const [id, e] of this.screens) if (!seen.has(id)) { this.screenRoot.remove(e.group); if (e.mapped) this.scene.remove(e.mapped, e.mappedBox); this.setMappedRest(e, [], null); e.tex.dispose(); e.front.geometry.dispose(); this.screens.delete(id); }
@@ -519,6 +624,7 @@ export class Stage3D {
     this.projLayer.sync(p);
     this.syncSelection();
     this.syncMotionGuides(p);
+    this.syncSymAxis(p);
     this.placeHuman();
     const fb = this.screensBox();
     this.fx.frontZ = fb.isEmpty() ? 0 : Math.max(0, fb.max.z);
@@ -604,49 +710,132 @@ export class Stage3D {
     }
   }
 
-  /** People placed on stage (performers, crew): same silhouette as the crowd, height = h. */
+  /** Built-in dressed figure (CC0 GLB in assets/human): normalised to 1 unit tall, feet at 0, centred, facing +Z; the
+   *  procedural figure stays the fallback when the file is missing or unreadable. */
+  loadHumanTpl() {
+    const get = (name, cb) => {
+      let url; try { url = new URL('../assets/human/' + name, import.meta.url).href; } catch (_) { return cb(null); }
+      const x = new XMLHttpRequest();
+      x.open('GET', url); x.responseType = 'arraybuffer';
+      x.onload = () => {
+        if (!x.response || !x.response.byteLength || (x.status && x.status !== 200)) return cb(null);
+        new GLTFLoader().parse(x.response, '', (gl) => cb(gl.scene), () => cb(null));
+      };
+      x.onerror = () => cb(null);
+      try { x.send(); } catch (_) { cb(null); }
+    };
+    // ref: frame of the standing figure (the raised-arms one is normalised on it, so both are the same height)
+    const wrap = (root, ref) => {
+      root.updateMatrixWorld(true);
+      const b = ref || new THREE.Box3().setFromObject(root), hgt = b.max.y - b.min.y; if (!(hgt > 0)) return null;
+      const c = b.getCenter(new THREE.Vector3());
+      root.position.set(-c.x, -b.min.y, -c.z);
+      const holder = new THREE.Group(); holder.add(root); holder.scale.setScalar(1 / hgt);
+      holder.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; o.userData.tplMesh = true; } });
+      holder.userData.box = b;
+      return holder;
+    };
+    const refresh = () => { for (const e of this.people.values()) e.kind = 'stale'; if (this.h && this.h.getProject) { this.syncPeople(this.h.getProject()); this.poke && this.poke(); } };
+    get('silhouette.glb', (root) => {
+      if (!root) return;
+      const tpl = wrap(root); if (!tpl) return;
+      this.humanTpl = tpl; refresh();
+    });
+  }
+  /** People placed on stage (performers, crew) and the 1.80 m silhouette: the dressed figure when available, else the
+   *  procedural one; height = h. */
   syncPeople(p) {
     const seen = new Set();
     for (const ps of p.stage.people || []) {
       seen.add(ps.id);
       let e = this.people.get(ps.id);
-      if (!e || e.arms !== !!ps.arms) {
-        if (e) { this.peopleRoot.remove(e.mesh, e.outline); e.mesh.geometry.dispose(); }
-        const mesh = new THREE.Mesh(personGeometry(!!ps.arms), new THREE.MeshStandardMaterial({ color: ps.color || '#B8BEC9', roughness: 0.8 }));
+      const tpl = this.humanTpl, kind = tpl ? 'glb' : 'proc';   // dressed figure; procedural one only if the GLB is missing
+      if (!e || e.arms !== !!ps.arms || e.kind !== kind) {
+        if (e) { this.peopleRoot.remove(e.mesh, e.outline); if (e.kind !== 'glb' && e.mesh.geometry) e.mesh.geometry.dispose(); }
+        let mesh;
+        if (kind === 'glb') {
+          mesh = new THREE.Group(); mesh.add(tpl.clone(true));
+          mesh.traverse((o) => { o.userData.personId = ps.id; });
+        } else mesh = new THREE.Mesh(personGeometry(!!ps.arms, true), new THREE.MeshStandardMaterial({ color: ps.color || '#B8BEC9', roughness: 0.8 }));
         mesh.userData.personId = ps.id;
         const outline = new THREE.BoxHelper(mesh, 0x4f8bff); outline.material.depthTest = false; outline.renderOrder = 10; outline.visible = false;
         this.peopleRoot.add(mesh, outline);
-        e = { mesh, outline, arms: !!ps.arms };
+        e = { mesh, outline, arms: !!ps.arms, kind };
         this.people.set(ps.id, e);
       }
+      if (ps.auto && !(+ps.x || 0) && (+ps.z || 0) === 1 && !(+ps.y || 0)) {   // scale silhouette just created (not moved yet): beside the screens, in front (on the deck if there is one); kept afterwards
+        const b = this.screensBox(), dk = this.deckBox;
+        let x = 0, y = 0, z = 2;
+        if (!b.isEmpty()) { x = b.min.x - 1.2; z = Math.max(b.max.z, 0) + 1.5; }
+        if (dk) { x = Math.max(dk.x0 + 0.6, Math.min(x, dk.x1 - 0.6)); z = dk.z1 - 0.8; y = dk.h; }
+        ps.x = +x.toFixed(2); ps.y = +y.toFixed(2); ps.z = +z.toFixed(2);
+      }
+      delete ps.auto;
       e.mesh.position.set(ps.x, ps.y || 0, ps.z);
       e.mesh.rotation.set(0, (ps.ry || 0) * D2R, 0);
       e.mesh.scale.setScalar(Math.max(0.3, ps.h || 1.75));
-      e.mesh.visible = ps.visible !== false;
-      e.mesh.userData.personColor = ps.color || '#B8BEC9';
-      if (e.mesh.userData.stdMat) e.mesh.userData.stdMat.color.set(ps.color || '#B8BEC9'); else e.mesh.material.color.set(ps.color || '#B8BEC9');
+      e.mesh.visible = ps.visible !== false && !(ps.ref && !p.stage.human);
+      if (e.kind === 'glb') e.mesh.traverse((o) => { if (o.isMesh) o.userData.personColor = ps.color || '#B8BEC9'; });   // dressed figure keeps its clothes
+      else {
+        e.mesh.userData.personColor = ps.color || '#B8BEC9';
+        if (e.mesh.userData.stdMat) e.mesh.userData.stdMat.color.set(ps.color || '#B8BEC9'); else e.mesh.material.color.set(ps.color || '#B8BEC9');
+      }
       e.mesh.updateMatrixWorld(true); e.outline.update();
     }
-    for (const [id, e] of this.people) if (!seen.has(id)) { this.peopleRoot.remove(e.mesh, e.outline); e.mesh.geometry.dispose(); this.people.delete(id); }
+    for (const [id, e] of this.people) if (!seen.has(id)) { this.peopleRoot.remove(e.mesh, e.outline); if (e.kind !== 'glb' && e.mesh.geometry) e.mesh.geometry.dispose(); this.people.delete(id); }
   }
   pickPerson(e) {
     const r = this.canvas.getBoundingClientRect();
     const v = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
     this.ray.setFromCamera(v, this.camera);
     const list = [...this.people.values()].filter((x) => x.mesh.visible).map((x) => x.mesh);
-    const hit = this.ray.intersectObjects(list, false)[0];
-    return hit ? hit.object.userData.personId : null;
+    const hit = this.ray.intersectObjects(list, true)[0];
+    return hit ? hit.object.userData.personId || null : null;
+  }
+
+  /**
+   * v1.50.318: « LED pixels » — near enough, each LED of the screen is drawn at its real place (pitch H / V, LED package),
+   * with the cabinet structure: louvre bars and see-through gaps of transparent cabinets, frame, module seams and the
+   * power box seen through the gaps (cabStructure). Mode: stage.render.ledPx 'auto' (default) | 'always' | 'off'.
+   */
+  syncLedView(e, s, rr) {
+    const mode = rr.ledPx || 'auto';
+    const t = s.tile || {};
+    const tw = t.mode === 'px' ? +t.tw : s.panel ? s.panel.pxW : 0, th = t.mode === 'px' ? +t.th : s.panel ? s.panel.pxH : 0;
+    const key = JSON.stringify([mode, s.kind, s.w, s.h, tw, th, s.panel]);
+    if (key === e.ledKey) return;
+    e.ledKey = key;
+    const U = e.ledU;
+    const cs = s.kind !== 'proj' && mode !== 'off' && s.panel ? cabStructure(s.panel) : null;
+    if (!cs || !(tw > 0 && th > 0)) { U.ledOn.value = 0; e.ledStruct = null; return; }
+    e.ledStruct = cs;
+    U.ledOn.value = 1; U.ledMode.value = mode === 'always' ? 2 : 1;
+    U.ledRes.value.set(s.w, s.h); U.ledTile.value.set(tw, th); U.ledPitch.value.set(cs.pX, cs.pY);
+    U.ledCab.value.set(tw * cs.pX, th * cs.pY); U.ledDie.value.set(cs.led.w, cs.led.h);
+    U.ledTr.value = cs.T; U.ledStrip.value = cs.strip; U.ledFrame.value = cs.frame;
+    U.ledMod.value.set(cs.modW, cs.modH); U.ledSeam.value = cs.seam;
+    if (cs.pb) U.ledPb.value.set(cs.pb.x, cs.pb.y, cs.pb.w, cs.pb.h); else U.ledPb.value.set(0, 0, 0, 0);
   }
 
   /** Projection screens are lit by the projectors (receiver shader) unless shown as a flat pixelmap ('map'). */
   syncReceiver(e, s, st) {
     const want = s.kind === 'proj' && (s.stage.projLook || 'lit') !== 'map';
     if (!e.ledMat) e.ledMat = e.front.material;
+    // screen cut to an image (cutmask.js): mask texture for the lit material, the flat one (alpha) and the back
+    const ck = s.cut ? [s.cut.w, s.cut.h, s.cut.rows.length, s.cut.name, s.cut.at].join('|') : '';
+    if (e.cutKey !== ck) {
+      e.cutKey = ck;
+      if (e.cutTex) { e.cutTex.dispose(); e.cutTex = null; }
+      if (s.cut) { const kk = Math.min(1, 2048 / Math.max(s.w, s.h)); const mk = cutMaskCanvas(s.cut, s.w * kk, s.h * kk); if (mk) { e.cutTex = new THREE.CanvasTexture(mk); e.cutTex.generateMipmaps = false; e.cutTex.minFilter = THREE.LinearFilter; } }
+      const bm = e.back.material; bm.alphaMap = e.cutTex || null; bm.alphaTest = e.cutTex ? 0.5 : 0; bm.needsUpdate = true;
+      e.ledMat.alphaTest = e.cutTex ? 0.5 : 0; e.ledMat.needsUpdate = true;
+      e.recvLook = null;                                                   // receiver rebuilt with its mask
+    }
     if (want) {
       const look = JSON.stringify([s.gain, s.stage.screenColor, !!s.rearProj]);
       if (!e.recvMat || e.recvLook !== look) {
         this.projLayer.dropMaterial(e.recvMat);
-        e.recvMat = this.projLayer.receiverMaterial({ color: s.stage.screenColor || '#E6E6E6', gain: +s.gain || 1, transmit: !!s.rearProj });
+        e.recvMat = this.projLayer.receiverMaterial({ color: s.stage.screenColor || '#FFFFFF', gain: +s.gain || 1, transmit: !!s.rearProj, cutTex: e.cutTex || null });
         e.recvLook = look;
       }
       if (e.front.material !== e.recvMat) e.front.material = e.recvMat;
@@ -660,6 +849,134 @@ export class Stage3D {
     for (const e of this.screens.values()) { if (e.group.visible && e.front.material.userData.receiver) a.push(e.front); if (e.mapped && e.mapped.visible && e.mapped.material.userData.receiver) a.push(e.mapped); }
     for (const me of this.models.values()) if (me.holder.visible && me.receive) for (const m of me.meshes || []) if (m.visible) a.push(m);
     return a;
+  }
+
+  // ------------------------------------------------------------------ v1.50.312: eye-level view (« street view »)
+  // Pick a place of the scene (a floor, a stage, a tier: the first surface facing up under the click, else the ground):
+  // the camera stands there at eye height. Drag: look around (the camera stays put), wheel: zoom (field of view),
+  // arrows / WASD: walk (the floor is followed, steps up to 50 cm), double-click a place: go there, Esc: back.
+  startEyePick(cb = null) {
+    this.eyePick = cb || true; this.canvas.style.cursor = 'crosshair';
+    if (this.h.onEyePick) this.h.onEyePick(true);
+  }
+  endEyePick() { this.eyePick = null; this.canvas.style.cursor = ''; if (this.h.onEyePick) this.h.onEyePick(false); }
+  rayModels(ray, up = false) {
+    const list = [];
+    const shown = (o) => { for (let x = o; x; x = x.parent) { if (x.userData.p2pModelRoot) return true; if (!x.visible) return false; } return true; };
+    for (const me of this.models.values()) {
+      if (!me.holder.visible) continue;
+      me.holder.updateMatrixWorld(true);
+      for (const m of me.meshes || []) if (shown(m) && !(m.geometry && m.geometry.drawRange && m.geometry.drawRange.count === 0)) list.push(m);
+    }
+    const hit = list.length ? pickFirst(ray, list) : null;
+    if (hit && up && hit.face) { const n = hit.face.normal.clone().transformDirection(hit.object.matrixWorld); if (Math.abs(n.y) < 0.6) return null; }
+    return hit;
+  }
+  /** The place under the pointer to stand on: a surface facing up of a 3D model, else the ground (y = 0). */
+  floorPoint(e) {
+    const r = this.canvas.getBoundingClientRect();
+    const v = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+    this.camera.updateMatrixWorld(); this.ray.setFromCamera(v, this.camera);
+    const hit = this.rayModels(this.ray.ray, true);
+    if (hit) return hit.point.clone();
+    const pl = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), pt = new THREE.Vector3();
+    return this.ray.ray.intersectPlane(pl, pt) ? pt : null;
+  }
+  /** Height of the floor under (x, z), searched from `fromY` down (null: none within 6 m). */
+  floorBelow(x, z, fromY) {
+    const ray = new THREE.Ray(new THREE.Vector3(x, fromY, z), new THREE.Vector3(0, -1, 0));
+    const hit = this.rayModels(ray, true);
+    if (hit && fromY - hit.point.y < 6) return hit.point.y;
+    return fromY - 0.0001 >= 0 && fromY < 6 ? 0 : null;
+  }
+  enterEye(eyeH) {
+    if (this.pov) this.setPov(null);
+    if (this.isOrtho) this.setOrtho(false);
+    if (this.eye) { if (eyeH) this.eye.h = eyeH; return; }
+    this.eyePrev = this.currentView(); this.eyeFov0 = this.persp.fov;
+    this.eye = { h: eyeH || this.eyeHeight || 1.65, ground: 0 };
+    this.orbit.enabled = false;
+    this.eyeInput();
+    if (this.h.onEye) this.h.onEye(true);
+  }
+  exitEye(back = true) {
+    if (!this.eye) return;
+    this.eye = null; this.orbit.enabled = !this.pov;
+    if (this.persp.fov !== (this.eyeFov0 || this.persp.fov)) { this.persp.fov = this.eyeFov0; this.persp.updateProjectionMatrix(); }
+    if (back && this.eyePrev) this.goView(this.eyePrev);
+    if (this.h.onEye) this.h.onEye(false);
+    this.poke();
+  }
+  /** Stand at `pt` (a point of the floor): eyes at the eye height, looking at the screens (or keep the direction). */
+  eyeAt(pt, { keepDir = false, animate = true } = {}) {
+    const wasEye = !!this.eye;
+    this.enterEye(null);
+    const H = this.eye.h, pos = new THREE.Vector3(pt.x, pt.y + H, pt.z);
+    let dir;
+    if (keepDir && wasEye) dir = this.orbit.target.clone().sub(this.camera.position);
+    else { const b = this.screensBox(null); const c = b.isEmpty() ? new THREE.Vector3(0, H, 0) : b.getCenter(new THREE.Vector3()); dir = c.sub(pos); }
+    dir.y = Math.max(-0.6, Math.min(0.6, dir.y / Math.max(0.01, Math.hypot(dir.x, dir.z)))) * Math.hypot(dir.x, dir.z);
+    if (dir.lengthSq() < 1e-6) dir.set(0, 0, -1);
+    dir.normalize();
+    this.eye.ground = pt.y;
+    if (this.persp.fov > 75 || this.persp.fov < 30) { this.persp.fov = 60; this.persp.updateProjectionMatrix(); }
+    this.goView({ pos: pos.toArray(), target: pos.clone().add(dir).toArray(), eye: true, eyeH: H }, animate, animate ? 650 : 0);
+    this.poke();
+  }
+  eyeInput() {
+    if (this.eyeBound) return; this.eyeBound = true;
+    const c = this.canvas; let drag = null;
+    const look = (dx, dy) => {
+      const p = this.camera.position, d = this.orbit.target.clone().sub(p).normalize();
+      let yaw = Math.atan2(d.x, d.z), pitch = Math.asin(Math.max(-1, Math.min(1, d.y)));
+      const k = this.persp.fov * D2R / Math.max(1, c.clientHeight);   // the image follows the pointer (as in Street View)
+      yaw += dx * k; pitch = Math.max(-1.45, Math.min(1.45, pitch + dy * k));
+      this.orbit.target.set(p.x + Math.sin(yaw) * Math.cos(pitch), p.y + Math.sin(pitch), p.z + Math.cos(yaw) * Math.cos(pitch));
+      this.anim = null; this.poke();
+    };
+    c.addEventListener('pointerdown', (e) => { if (!this.eye || this.eyePick || e.button !== 0) return; drag = { x: e.clientX, y: e.clientY }; });
+    addEventListener('pointermove', (e) => { if (!drag || !this.eye) return; look(e.clientX - drag.x, e.clientY - drag.y); drag = { x: e.clientX, y: e.clientY }; });
+    addEventListener('pointerup', () => { drag = null; });
+    c.addEventListener('wheel', (e) => {
+      if (!this.eye) return; e.preventDefault(); e.stopPropagation();
+      this.persp.fov = Math.max(15, Math.min(100, this.persp.fov * Math.exp(e.deltaY * 0.001))); this.persp.updateProjectionMatrix(); this.poke();
+    }, { passive: false, capture: true });
+    const keys = new Set(); let raf = 0, last = 0;
+    const step = (now) => {
+      raf = 0; if (!this.eye || !keys.size) return;
+      const dt = Math.min(0.1, (now - (last || now)) / 1000); last = now;
+      const run = keys.has('Shift') ? 3 : 1.4, p = this.camera.position, d = this.orbit.target.clone().sub(p); d.y = 0; d.normalize();
+      const side = new THREE.Vector3(-d.z, 0, d.x); let mv = new THREE.Vector3();
+      if (keys.has('w') || keys.has('ArrowUp')) mv.add(d); if (keys.has('s') || keys.has('ArrowDown')) mv.sub(d);
+      if (keys.has('d') || keys.has('ArrowRight')) mv.add(side); if (keys.has('a') || keys.has('ArrowLeft')) mv.sub(side);
+      if (mv.lengthSq() > 0) {
+        mv.normalize().multiplyScalar(run * dt);
+        const nx = p.x + mv.x, nz = p.z + mv.z, g = this.floorBelow(nx, nz, this.eye.ground + 0.5);
+        if (g != null) { this.eye.ground = g; const ny = g + this.eye.h, dy = ny - p.y; p.set(nx, ny, nz); this.orbit.target.add(new THREE.Vector3(mv.x, dy, mv.z)); this.poke(); }
+      }
+      raf = requestAnimationFrame(step);
+    };
+    const typing = (e) => e.target && e.target.closest && e.target.closest('input, textarea, select, [contenteditable]');
+    addEventListener('keydown', (e) => {
+      if (!this.eye || typing(e) || e.metaKey || e.ctrlKey || !this.canvas.offsetParent) return;
+      const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+      if (k === 'Escape') { e.preventDefault(); e.stopPropagation(); this.exitEye(true); return; }
+      if (!['w', 'a', 's', 'd', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Shift'].includes(k)) return;
+      e.preventDefault(); e.stopPropagation(); keys.add(k); if (!raf) { last = 0; raf = requestAnimationFrame(step); }
+    }, true);
+    addEventListener('keyup', (e) => { const k = e.key.length === 1 ? e.key.toLowerCase() : e.key; keys.delete(k); });
+    addEventListener('blur', () => keys.clear());
+  }
+  /** Small picture of the current view (saved views list). */
+  thumb(w = 192, h = 108) {
+    try {
+      this.fx.render(performance.now());
+      const c = document.createElement('canvas'); c.width = w; c.height = h;
+      const src = this.canvas, a = src.width / src.height, b = w / h;
+      let sw = src.width, sh = src.height; if (a > b) sw = sh * b; else sh = sw / b;
+      c.getContext('2d').drawImage(src, (src.width - sw) / 2, (src.height - sh) / 2, sw, sh, 0, 0, w, h);
+      return c.toDataURL('image/jpeg', 0.72);
+    } catch (_) { return null; }
   }
 
   // ------------------------------------------------------------------ projector point of view
@@ -761,17 +1078,23 @@ export class Stage3D {
     const animCanvas = document.createElement('canvas'); animCanvas.width = animCanvas.height = 4;
     const animTex = new THREE.CanvasTexture(animCanvas);
     animTex.colorSpace = THREE.SRGBColorSpace; animTex.generateMipmaps = false; animTex.minFilter = THREE.LinearFilter;
-    const fmat = new THREE.MeshBasicMaterial({ map: tex, side: THREE.FrontSide, toneMapped: false });
+    const fmat = new THREE.MeshBasicMaterial({ map: tex, side: THREE.FrontSide, toneMapped: false, fog: false });   // v1.50.306: the LED face is light — the haze of the night ambiances no longer greys it out
     const animU = { animMap: { value: animTex }, animOn: { value: 0 } };
+    const ledU = ledUniforms();   // v1.50.318: LED pixels drawn when zooming in (shared by the face and the cabinet shell)
     fmat.onBeforeCompile = (sh) => {
       Object.assign(sh.uniforms, animU);
-      sh.fragmentShader = 'uniform sampler2D animMap;\nuniform float animOn;\n' + sh.fragmentShader.replace('#include <map_fragment>',
-        '#include <map_fragment>\n#ifdef USE_MAP\nif (animOn > 0.5) { vec4 anC = texture2D(animMap, vMapUv); diffuseColor.rgb = mix(diffuseColor.rgb, anC.rgb, anC.a); }\n#endif');
+      Object.assign(sh.uniforms, ledU);
+      sh.fragmentShader = 'uniform sampler2D animMap;\nuniform float animOn;\n' + LED_GLSL + sh.fragmentShader.replace('#include <map_fragment>',
+        '#include <map_fragment>\n#ifdef USE_MAP\nif (animOn > 0.5) { vec4 anC = texture2D(animMap, vMapUv); diffuseColor.rgb = mix(diffuseColor.rgb, anC.rgb, anC.a); }\n' + LED_FRONT + '\n#endif');
     };
-    fmat.customProgramCacheKey = () => 'p2p-screen-anim';
+    fmat.customProgramCacheKey = () => 'p2p-screen-anim-led';
     const front = new THREE.Mesh(new THREE.BufferGeometry(), fmat);
     front.userData.sid = s.id;
-    const back = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshStandardMaterial({ color: 0x30343d, roughness: 0.75, metalness: 0.25, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }));
+    const bmat = new THREE.MeshStandardMaterial({ color: 0x30343d, roughness: 0.75, metalness: 0.25, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
+    bmat.defines = { USE_UV: '' };
+    bmat.onBeforeCompile = (sh) => { Object.assign(sh.uniforms, ledU); sh.fragmentShader = LED_GLSL + sh.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\n' + LED_SHELL); };
+    bmat.customProgramCacheKey = () => 'p2p-shell-led';
+    const back = new THREE.Mesh(new THREE.BufferGeometry(), bmat);
     back.userData.sid = s.id;
     const outline = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0x4f8bff, depthTest: false, transparent: true }));
     outline.renderOrder = 10; outline.visible = false;
@@ -779,7 +1102,7 @@ export class Stage3D {
     tline.renderOrder = 9; tline.visible = false;
     group.add(front, back, outline, tline);
     this.screenRoot.add(group);
-    return { group, front, back, outline, tline, tex, texCanvas, animCanvas, animTex, animU, key: null, geoKey: null };
+    return { group, front, back, outline, tline, tex, texCanvas, animCanvas, animTex, animU, ledU, ledKey: null, key: null, geoKey: null };
   }
 
   /** Surfaces mapped onto a mesh of an imported model: the mesh (unwrapped) shows the live pixelmap instead of the flat screen. */
@@ -1063,6 +1386,9 @@ export class Stage3D {
     e.front.geometry = geo;
     const sg = new THREE.BufferGeometry();
     sg.setAttribute('position', new THREE.Float32BufferAttribute(g.shell, 3));
+    // v1.50.274: UVs on the shell (front grid copy + back grid, same order as the front): without them the screen cut
+    // mask (alphaMap) read one single pixel — the whole back of a cut screen was shown, or hidden, depending on that pixel
+    if (g.uv && g.shell.length === g.pos.length * 2) sg.setAttribute('uv', new THREE.Float32BufferAttribute([...g.uv, ...g.uv], 2));
     sg.setIndex(g.shellIdx); sg.computeVertexNormals();
     e.back.geometry = sg;
     const og = new THREE.BufferGeometry(); og.setAttribute('position', new THREE.Float32BufferAttribute(g.outline, 3));
@@ -1074,7 +1400,7 @@ export class Stage3D {
   updateTextures(force) {
     const p = this.h.getProject();
     const R = this.h.renderer;
-    const animOn = p.style.anim && p.style.anim.enabled;
+    const animOn = M.anyAnim(p);   // v1.50.306: also screens animated on their own (st.anim below is each screen's)
     const t = Date.now() / 1000 % 86400;
     for (const s of p.surfaces) {
       const e = this.screens.get(s.id);
@@ -1114,11 +1440,14 @@ export class Stage3D {
         ctx.fillStyle = '#000'; ctx.fillRect(0, 0, c.width, c.height);
         ctx.setTransform(bm.k, 0, 0, bm.k, 0, 0);
         if (vmode === 'full') ctx.drawImage(video, 0, 0, s.w, s.h);
+        else if (vmode === 'feed' && live.feed) R.drawLiveInSurface(ctx, p, s, { img: video, mode: 'feed', feed: live.feed });
         else {
           // composition px -> this surface (inverse of its placement in the comp: rotation / mirror)
           const r = ((s.comp.rot % 360) + 360) % 360, swap = r === 90 || r === 270;
-          const bw = swap ? s.h : s.w, bh = swap ? s.w : s.h;
+          const cs = M.compScale(s), cz = M.compSize(s);
+          const bw = swap ? cz.h : cz.w, bh = swap ? cz.w : cz.h;
           ctx.translate(s.w / 2, s.h / 2);
+          ctx.scale(1 / cs.sx, 1 / cs.sy);          // v1.50.316: composition px -> LED px
           if (s.comp.flip) ctx.scale(-1, 1);
           ctx.rotate(-r * Math.PI / 180);
           ctx.translate(-(s.comp.x + bw / 2), -(s.comp.y + bh / 2));
@@ -1126,6 +1455,7 @@ export class Stage3D {
         }
         if (vcfg.overlay) { ctx.setTransform(bm.k, 0, 0, bm.k, 0, 0); R.decorate(ctx, s, { ...st, anim: { ...st.anim, enabled: false } }, { x: 0, y: 0, w: s.w, h: s.h }, t, p); }
       } else {
+        ctx.clearRect(0, 0, c.width, c.height);                       // a cut screen leaves its outside transparent
         ctx.drawImage(bm.canvas, 0, 0);
         ctx.setTransform(bm.k, 0, 0, bm.k, 0, 0);
         R.decorate(ctx, s, R.drawAnimOnly ? { ...st, anim: { ...st.anim, enabled: false } } : st, { x: 0, y: 0, w: s.w, h: s.h }, t, p);
@@ -1144,6 +1474,8 @@ export class Stage3D {
     for (const s of p.surfaces) { const l = liveSourceOf(p, s); if (l && (l.key.startsWith('ndi:') || !vcfg.overlay)) need.set(s.id, l); }
     const keys = new Set([...need.values()].map((l) => l.key));
     if (this.h.ndiKeep) this.h.ndiKeep([...keys].filter((k) => k.startsWith('ndi:')).map((k) => k.slice(4)));
+    // the media of a key replaced (new <video> / image / canvas): the old master is dropped before the masters are (re)made
+    for (const [key, m] of this.live) if ((m.video || m.img || m.canvas) && this.h.getVideo) { const v = this.h.getVideo(key.slice(4), key); if (v !== (m.video || m.img || m.canvas)) { m.tex.dispose(); this.live.delete(key); } }
     // masters
     for (const key of keys) {
       let m = this.live.get(key);
@@ -1154,7 +1486,7 @@ export class Stage3D {
             if (m) m.tex.dispose();
             const tex = new THREE.DataTexture(f.data, f.w, f.h, THREE.RGBAFormat, THREE.UnsignedByteType);
             tex.colorSpace = THREE.SRGBColorSpace; tex.minFilter = THREE.LinearFilter; tex.magFilter = THREE.LinearFilter; tex.generateMipmaps = false;
-            m = { tex, seq: f.seq, w: f.w, h: f.h, flip: false, gen: (m ? m.gen : 0) + 1 };
+            m = { tex, seq: f.seq, w: f.w, h: f.h, flip: false, gen: (this.liveSeq = (this.liveSeq || 0) + 1) };
             this.live.set(key, m);
           } else { m.tex.image.data = f.data; m.seq = f.seq; }
           m.frame = f;
@@ -1162,15 +1494,28 @@ export class Stage3D {
           m.fresh = true;             // the per-screen clones must be flagged too (three.js uploads per texture version)
         }
       } else if (!m && this.h.getVideo) {
-        const v = this.h.getVideo(key.slice(4));
+        const v = this.h.getVideo(key.slice(4), key);
         if (v && v.videoWidth) {
           const tex = new THREE.VideoTexture(v); tex.colorSpace = THREE.SRGBColorSpace; tex.generateMipmaps = false;
-          m = { tex, seq: 0, w: v.videoWidth, h: v.videoHeight, flip: true, video: v, gen: 1 };
+          m = { tex, seq: 0, w: v.videoWidth, h: v.videoHeight, flip: true, video: v, gen: (this.liveSeq = (this.liveSeq || 0) + 1) };
+          this.live.set(key, m);
+        } else if (v && v.getContext && v.width) {          // test media placed on a screen of the composition (canvas)
+          const tex = new THREE.CanvasTexture(v); tex.colorSpace = THREE.SRGBColorSpace; tex.generateMipmaps = false; tex.minFilter = THREE.LinearFilter;
+          m = { tex, seq: 0, w: v.width, h: v.height, flip: true, canvas: v, gen: (this.liveSeq = (this.liveSeq || 0) + 1) };
+          this.live.set(key, m);
+        } else if (v && v.naturalWidth) {                  // still image (test media)
+          const tex = new THREE.Texture(v); tex.colorSpace = THREE.SRGBColorSpace; tex.generateMipmaps = false; tex.minFilter = THREE.LinearFilter; tex.needsUpdate = true;
+          m = { tex, seq: 0, w: v.naturalWidth, h: v.naturalHeight, flip: true, img: v, gen: (this.liveSeq = (this.liveSeq || 0) + 1) };
           this.live.set(key, m);
         }
       }
     }
     for (const [key, m] of this.live) if (!keys.has(key)) { m.tex.dispose(); this.live.delete(key); }
+    // the media of a key replaced (content stopped then played again: new <video>): the old texture is dropped, v1.50.162
+    // a playing video: every screen clone uploads its new frame (not left to the clones' own frame callbacks), v1.50.160
+    for (const m of this.live.values()) if (m.video) { const tt = m.video.currentTime; if (tt !== m.lastT) { m.lastT = tt; m.tex.needsUpdate = true; m.fresh = true; } }
+    // a canvas source (test media placed in the composition): redrawn by its provider, uploaded when it changed
+    for (const [key, m] of this.live) if (m.canvas && this.h.getVideo) { const v = this.h.getVideo(key.slice(4), key); if (v !== m.canvas) { m.tex.dispose(); this.live.delete(key); continue; } if (this.h.liveGen) { const g = this.h.liveGen(key); if (g !== m.cg) { m.cg = g; m.tex.needsUpdate = true; m.fresh = true; } } }
     // screens
     for (const s of p.surfaces) {
       const e = this.screens.get(s.id);
@@ -1184,15 +1529,17 @@ export class Stage3D {
         e.liveM = null;
         continue;
       }
-      const sig = [l.key, l.mode, m.gen, s.w, s.h, s.comp.x, s.comp.y, s.comp.rot, s.comp.flip, p.composition.w, p.composition.h].join('|');
-      if (e.liveSig !== sig || !e.liveTex) {
+      const fd = l.feed || {};
+      const sig = [l.key, l.mode, m.gen, s.w, s.h, s.comp.x, s.comp.y, s.comp.rot, s.comp.flip, p.composition.w, p.composition.h, fd.x, fd.y, fd.w, fd.h, fd.rot, fd.flip, fd.mw, fd.mh].join('|');
+      if (e.liveSig !== sig || !e.liveTex || e.liveMaster !== m || e.liveTex.image !== m.tex.image) {   // a new source object: always re-cloned
         e.liveSig = sig;
         if (e.liveTex) e.liveTex.dispose();
         e.liveTex = m.tex.clone();            // shares the master's image source: one upload per frame
+        e.liveMaster = m;
         e.liveTex.matrixAutoUpdate = false;
-        e.liveTex.matrix.copy(liveUvMatrix(p, s, l.mode, m.flip));
+        e.liveTex.matrix.copy(liveUvMatrix(p, s, l.mode, m.flip, l.feed));
       }
-      e.liveM = m; e.liveMode = l.mode;
+      e.liveM = m; e.liveMode = l.mode; e.liveFeed = l.feed || null;
       if (m.fresh) e.liveTex.needsUpdate = true;   // shared source: uploaded once, the other clones reuse it
       if (mat.map !== e.liveTex) { mat.map = e.liveTex; mat.needsUpdate = true; }
     }
@@ -1203,7 +1550,7 @@ export class Stage3D {
   liveColor(p, s, e) {
     const m = e.liveM;
     if (!m) return null;
-    const M3 = liveUvMatrix(p, s, e.liveMode, m.flip).elements;
+    const M3 = liveUvMatrix(p, s, e.liveMode, m.flip, e.liveFeed).elements;
     const pts = [];
     for (let j = 0; j < 3; j++) for (let i = 0; i < 5; i++) pts.push([(i + 0.5) / 5, (j + 0.5) / 3]);
     let R = 0, G = 0, B = 0, n = 0;
@@ -1215,9 +1562,16 @@ export class Stage3D {
         const k = (y * W + x) * 4; R += d[k]; G += d[k + 1]; B += d[k + 2]; n++;
       }
     } else if (m.video) {
-      if (!this.lsc) { this.lsc = document.createElement('canvas'); this.lsc.width = 16; this.lsc.height = 9; this.lctx = this.lsc.getContext('2d', { willReadFrequently: true }); }
-      this.lctx.drawImage(m.video, 0, 0, 16, 9);
-      const d = this.lctx.getImageData(0, 0, 16, 9).data;
+      // v1.50.174: a GPU canvas (no willReadFrequently: a CPU canvas made the browser read back the WHOLE video frame —
+      // 4K — to shrink it, a hitch several times a second); the video is shrunk on the GPU, only 16 × 9 px are read back,
+      // at most one video per frame and each one every 400 ms
+      if (!this.lsc) { this.lsc = document.createElement('canvas'); this.lsc.width = 16; this.lsc.height = 9; this.lctx = this.lsc.getContext('2d'); }
+      const now = performance.now();
+      if (!m.sample || (now - (m.sampleAt || 0) > 400 && this.lsFrame !== this.frameNo)) {
+        this.lsFrame = this.frameNo; m.sampleAt = now;
+        try { this.lctx.drawImage(m.video, 0, 0, 16, 9); m.sample = this.lctx.getImageData(0, 0, 16, 9).data; } catch (_) { if (!m.sample) return null; }
+      }
+      const d = m.sample;
       for (const [u, v] of pts) {
         const sx = M3[0] * u + M3[3] * v + M3[6], ty = M3[1] * u + M3[4] * v + M3[7];
         const x = Math.min(15, Math.max(0, Math.floor(sx * 16))), y = Math.min(8, Math.max(0, Math.floor((1 - ty) * 9)));
@@ -1295,13 +1649,13 @@ export class Stage3D {
       root.visible = true;
       const t0 = performance.now();
       for (const m of e.mapHidden || []) m.visible = true; e.mapHidden = null;   // proxy path: mapped meshes are left out of it instead
-      try { e.proxy = buildProxy(e.holder, e.meshes, shown); } catch (err) { console.warn('model proxy', err); e.proxy = null; }
+      try { e.proxy = buildProxy(e.holder, e.meshes, shown, { decimate: !!e.light }); } catch (err) { console.warn('model proxy', err); e.proxy = null; }
       if (e.proxy && e.proxy.source > 1) {
         e.holder.add(e.proxy.group);
         root.visible = false;                  // originals: picking / mapping only
         const shared = new Set(); for (const c of e.proxy.group.children) shared.add(c.geometry);
         for (const m of e.meshes) if (m.geometry && !shared.has(m.geometry)) m.geometry.dispatchEvent({ type: 'dispose' });   // GPU buffers freed, data kept
-        e.proxyStats = { source: e.proxy.source, calls: e.proxy.calls, ms: Math.round(performance.now() - t0) };
+        e.proxyStats = { source: e.proxy.source, calls: e.proxy.calls, ms: Math.round(performance.now() - t0), drawn: e.proxy.drawn, lite: e.proxy.lite };
         this.syncCount = (this.syncCount || 0) + 1;
       } else {
         disposeProxy(e.proxy); e.proxy = null;   // small model: drawn as is
@@ -1677,6 +2031,9 @@ export class Stage3D {
   /** opts (recording / camera direction): { arc: orbit-like path, ease: 'smooth'|'linear'|undefined } — the fov is tweened too. */
   goView(nameOrView, animate = true, dur = null, opts = null) {
     const v = typeof nameOrView === 'string' ? this.presetView(nameOrView) : nameOrView;
+    // v1.50.312: a view saved at eye level comes back in eye mode; any other view leaves it
+    if (v && v.eye && !this.isOrtho && typeof nameOrView !== 'string') { this.enterEye(v.eyeH); this.eye.ground = (v.pos ? v.pos[1] : this.eye.h) - this.eye.h; }
+    else if (this.eye) this.exitEye(false);
     const f0 = this.persp.fov;
     if (v.fov && !(opts && animate && dur > 0)) { this.persp.fov = v.fov; this.persp.updateProjectionMatrix(); }
     // a saved / streamed view carries its projection (older views: perspective)
@@ -1721,6 +2078,7 @@ export class Stage3D {
     const r = (v) => Math.round(v * 1000) / 1000;
     const v = { pos: this.camera.position.toArray().map(r), target: this.orbit.target.toArray().map(r), fov: this.persp.fov };
     if (this.isOrtho) { v.ortho = true; v.oh = r(this.orthoH / (this.ortho.zoom || 1)); }
+    if (this.eye) { v.eye = true; v.eyeH = this.eye.h; }
     return v;
   }
 

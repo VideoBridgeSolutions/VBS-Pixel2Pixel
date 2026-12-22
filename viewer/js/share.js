@@ -62,9 +62,15 @@ async function aesKey(prot, { password = '', key = '' } = {}, salt) {
 /** What the Viewer needs, nothing more: no sharing secrets, no live inputs (NDI / capture), no recorded 3D takes.
  *  Screens, logos / texts, outputs and slices stay: the technicians see the test patterns and the outputs as delivered.
  *  brandLock: the sender's licence is Free (the Viewer then draws the Pixel2Pixel output footer, as the app does). */
-export function viewerSubset(p, { models = true, stage = true, brandLock = true, present = null } = {}) {
+/** Private data that never leaves the studio (v1.50.198): access of the synoptic devices (admin page, login, password). */
+export function stripPrivate(c) {
+  const devs = [...((c.syn && c.syn.devices) || []), ...((Array.isArray(c.syns) ? c.syns : []).flatMap((e) => (e && e.data && e.data.devices) || []))];
+  for (const d of devs) delete d.acc;
+  return c;
+}
+export function viewerSubset(p, { models = true, stage = true, brandLock = true, present = null, media = null, contents = null } = {}) {
   const c = JSON.parse(JSON.stringify(p));
-  delete c.share; delete c.presentShare; delete c.ui; delete c.app;   // write tokens never leave the studio
+  delete c.share; delete c.synShares; delete c.presentShare; delete c.ui; delete c.app; delete c._media; delete c._mediaUrls; delete c._contents;   // write tokens never leave the studio
   // standalone presentation: what the client may see (left out = removed from the file when it can be, hidden otherwise)
   if (present) {
     c._present = { ...present };
@@ -76,16 +82,22 @@ export function viewerSubset(p, { models = true, stage = true, brandLock = true,
   else if (c.stage) {
     if (!models) c.stage.models = [];
     if (c.stage.video) c.stage.video = {};          // live inputs (NDI / capture) mean nothing on a tablet
+    // contents played on the screens (v1.50.159): layout (media + feed mapping) here; the files next to it (HTML) or inline (link)
+    if (contents && contents.length) {
+      const byId = new Map((media || []).map((m) => [m.id, m]));
+      c._contents = contents.map((ct) => ({ ...ct, layers: ct.layers.map((l) => { const m = byId.get(l.id); return m ? { ...l, mime: m.mime, data: b64u(m.bytes) } : { ...l }; }) }));
+    }
     delete c.stage.take;                              // recorded 3D takes stay in the studio
   }
+  stripPrivate(c);
   c._brandLock = brandLock !== false;
   c.viewerOnly = true;
   return c;
 }
 
 /** Project -> .p2pview text. prot: 'app' | 'password' | 'link'. */
-export async function encodeViewerPackage(project, { prot = 'app', password = '', key = '', rev = 1, models = true, stage = true, brandLock = true, present = null } = {}) {
-  const body = enc.encode(JSON.stringify(viewerSubset(project, { models, stage, brandLock, present })));
+export async function encodeViewerPackage(project, { prot = 'app', password = '', key = '', rev = 1, models = true, stage = true, brandLock = true, present = null, media = null, contents = null } = {}) {
+  const body = enc.encode(JSON.stringify(viewerSubset(project, { models, stage, brandLock, present, media, contents })));
   const z = await gzip(body);
   const plain = z || body;
   const salt = randomBytes(16), iv = randomBytes(12);
@@ -152,7 +164,14 @@ export async function unwrapPresentationHtml(text, password = '') {
   }
   const o = JSON.parse(dec.decode(await gunzip(plain)));
   if (!o || typeof o.embed !== 'string') throw Object.assign(new Error('not a presentation'), { code: 'bad' });
-  return { pkg: o.embed, title: o.title || '' };
+  // contents played on the screens (v1.50.157): one encrypted block each, next to the main one
+  const media = [];
+  for (let i = 0; i < (o.media || []).length; i++) {
+    const m = o.media[i], b = tagText(text, 'p2p-m' + i);
+    if (!b) continue;
+    try { media.push({ id: m.id, name: m.name, note: m.note, kind: m.kind, mime: m.mime, bytes: new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(m.iv) }, key, unb64(b))) }); } catch (_) { /* damaged block: left out */ }
+  }
+  return { pkg: o.embed, title: o.title || '', media };
 }
 
 // ---------------------------------------------------------------- live share link

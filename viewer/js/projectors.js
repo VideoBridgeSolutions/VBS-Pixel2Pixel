@@ -199,6 +199,17 @@ export function report(p, pj) {
 }
 
 /** Throw ratio a lens needs to fill width W (m) from distance D (m), and the library lenses that can do it. */
+/**
+ * How the projector shows its input signal (output o.w × o.h) on its native raster (resW × resH): scaled to fit, centred,
+ * black bars around (UHD 3840 × 2160 on a 4K+ 3840 × 2400 panel: 1:1, 120 px bars top and bottom).
+ * raster = signal · k + (ox, oy). No output (or same size): identity.
+ */
+export function signalFit(pj, o) {
+  const W = +pj.resW || 0, H = +pj.resH || 0;
+  if (!o || !(o.w > 0) || !(o.h > 0) || !W || !H || (o.w === W && o.h === H)) return { k: 1, ox: 0, oy: 0, same: true };
+  const k = Math.min(W / o.w, H / o.h);
+  return { k, ox: (W - o.w * k) / 2, oy: (H - o.h * k) / 2, same: false };
+}
 export function throwFor(D, W) { return W > 0 ? D / W : 0; }
 export function lensesFor(model, tr) { return (model && model.lenses || []).filter((l) => tr >= l.trMin - 1e-6 && tr <= (l.trMax || l.trMin) + 1e-6); }
 
@@ -211,13 +222,20 @@ export function planBlend(o) {
   const cols = Math.max(1, Math.round(o.cols || 1)), rows = Math.max(1, Math.round(o.rows || 1));
   const bW = Math.max(16, Math.round(o.resW)), bH = Math.max(16, Math.round(o.resH));
   const portrait = !!o.portrait;                          // bodies on their side: each one covers resH × resW on the screen
-  const resW = portrait ? bH : bW, resH = portrait ? bW : bH;
+  // input signal (output) other than the native raster (2560 × 1600 into a 4K projector): the plan is in signal pixels,
+  // the projector shows the signal fitted and centred on its raster (signalFit); the throw is about the whole raster
+  const sig = o.sigW > 0 && o.sigH > 0 && (Math.round(o.sigW) !== bW || Math.round(o.sigH) !== bH) ? { w: Math.round(o.sigW), h: Math.round(o.sigH) } : null;
+  const sk = sig ? Math.min(bW / sig.w, bH / sig.h) : 1;
+  const gW = sig ? sig.w : bW, gH = sig ? sig.h : bH;     // pixel grid of one projector (landscape output)
+  const resW = portrait ? gH : gW, resH = portrait ? gW : gH;
   let ox = cols > 1 ? Math.round(resW * M.clamp(+o.overlap || 0, 0, 0.5)) : 0;
   const oy = rows > 1 ? Math.round(resH * M.clamp(o.overlapV != null ? +o.overlapV : (+o.overlap || 0), 0, 0.5)) : 0;
   const physW = Math.max(0.1, +o.physW || 1), physH = Math.max(0.1, +o.physH || 1);
   // fit 'height': the projectors' raster height covers the screen height exactly; the horizontal overlap follows
   // (what is left over across the width), instead of the width being covered with a fixed overlap ('width')
-  const fitH = o.fit === 'height';
+  // wrap: 360° screen (closed loop) — the last projector overlaps the first across the seam, every column has an overlap
+  const wrap = !!o.wrap && cols > 1;
+  const fitH = o.fit === 'height' && !wrap;
   let gapH = 0;
   if (fitH) {
     const Hc0 = rows * resH - (rows - 1) * oy;
@@ -226,33 +244,35 @@ export function planBlend(o) {
     else if (cols > 1) { ox = Math.round((cols * resW - Wneed) / (cols - 1)); if (ox < 0) { gapH = -ox; ox = 0; } }
     else gapH = Math.max(0, Wneed - resW);
   }
-  const W = fitH ? Math.round((rows * resH - (rows - 1) * oy) * physW / physH) : cols * resW - (cols - 1) * ox;   // content width
+  const W = wrap ? cols * (resW - ox) : fitH ? Math.round((rows * resH - (rows - 1) * oy) * physW / physH) : cols * resW - (cols - 1) * ox;   // content width
   const H = Math.max(1, Math.round(W * physH / physW));    // screen content height (square pixels)
   const Hc = rows * resH - (rows - 1) * oy;               // covered height
   const offY = Math.round((Hc - H) / 2);                   // > 0: image spills above / below the screen, < 0: not covered
   const mx = physW / W;                                    // metres per pixel on the screen
   const cells = [];
   for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
-    const x0 = c * (resW - ox) + Math.round((W - (cols * resW - (cols - 1) * ox)) / 2), y0 = r * (resH - oy) - offY;   // raster origin in screen px (fit height: row centred)
+    const x0 = wrap ? c * (resW - ox) : c * (resW - ox) + Math.round((W - (cols * resW - (cols - 1) * ox)) / 2), y0 = r * (resH - oy) - offY;   // raster origin in screen px (fit height: row centred)
     const sy0 = Math.max(0, y0), sy1 = Math.min(H, y0 + resH);
     const sx0 = Math.max(0, x0), sx1 = Math.min(W, x0 + resW);   // clipped to the screen (fit height: rounding at the edges)
     if (sy1 <= sy0 || sx1 <= sx0) continue;
     cells.push({
       c, r, src: { x: sx0, y: sy0, w: sx1 - sx0, h: sy1 - sy0 },
       // portrait: the slice turns 90° clockwise on the landscape output, the screen's top lands on the raster's right
-      out: portrait ? { x: bW - (sy0 - y0) - (sy1 - sy0), y: sx0 - x0 } : { x: sx0 - x0, y: sy0 - y0 },
-      blend: { l: c > 0 ? ox : 0, r: c < cols - 1 ? ox : 0, t: r > 0 && y0 >= 0 ? oy : 0, b: r < rows - 1 && y0 + resH <= H ? oy : 0 },
+      out: portrait ? { x: gW - (sy0 - y0) - (sy1 - sy0), y: sx0 - x0 } : { x: sx0 - x0, y: sy0 - y0 },
+      blend: { l: c > 0 || wrap ? ox : 0, r: c < cols - 1 ? ox : 0, t: r > 0 && y0 >= 0 ? oy : 0, b: r < rows - 1 && y0 + resH <= H ? oy : 0 },
+      // wrap: the last column's right part goes past the seam onto the start of the screen (second slice, soft edge)
+      wrapSrc: wrap && c === cols - 1 && x0 + resW > W ? { x: 0, y: sy0, w: x0 + resW - W, h: sy1 - sy0 } : null,
       dx: (x0 + resW / 2 - W / 2) * mx, dy: -(y0 + resH / 2 - H / 2) * mx
     });
   }
-  const imgW = resW * mx, imgH = resH * mx;
+  const imgW = (portrait ? bH : bW) / sk * mx, imgH = (portrait ? bW : bH) / sk * mx;   // the whole raster on the screen
   const imgB = portrait ? imgH : imgW;                     // width of the body's image: what the throw ratio is about
   const tr = o.tr > 0 ? +o.tr : (o.dist > 0 ? o.dist / imgB : 1.5);
   const dist = tr * imgB;
   const lm = (+o.lumens || 0) * Math.max(1, +o.stack || 1);
   // overlaps receive two (four in corners) projectors: report the single-projector level, the blend evens it out
   const lux = lm / (imgW * imgH);
-  return { cols, rows, resW, resH, bodyW: bW, bodyH: bH, portrait, fit: fitH ? 'height' : 'width', gapH, spillH: fitH ? Math.max(0, Math.round(((cols * resW - (cols - 1) * ox) - W) / 2)) : 0, overlapPct: resW ? ox / resW * 100 : 0, ox, oy, W, H, Hc, offY, mx, imgW, imgH, tr, dist, lux, nits: lux * (+o.gain || 1) / Math.PI, cells, physW, physH,
+  return { cols, rows, resW, resH, bodyW: bW, bodyH: bH, outW: gW, outH: gH, sig, portrait, wrap, fit: fitH ? 'height' : 'width', gapH, spillH: fitH ? Math.max(0, Math.round(((cols * resW - (cols - 1) * ox) - W) / 2)) : 0, overlapPct: resW ? ox / resW * 100 : 0, ox, oy, W, H, Hc, offY, mx, imgW, imgH, tr, dist, lux, nits: lux * (+o.gain || 1) / Math.PI, cells, physW, physH,
     underCover: offY < 0, spillPx: Math.max(0, offY) };
 }
 
@@ -285,9 +305,13 @@ export function applyBlend(p, surfaceId, plan, o) {
   plan.cells.forEach((cl, i) => {
     const name = `${base} ${startN + i}`;
     const pr = !!plan.portrait, bW = plan.bodyW || plan.resW, bH = plan.bodyH || plan.resH;
-    const out = M.newOutput({ name, w: bW, h: bH, proj: true });   // the projector's own (landscape) raster
+    const out = M.newOutput({ name, w: plan.outW || bW, h: plan.outH || bH, proj: true });   // the projector's input (its raster, or the signal chosen)
     p.outputs.push(out);
     p.slices.push(M.newSlice(s, out.id, { src: cl.src, x: cl.out.x, y: cl.out.y, rot: pr ? 90 : 0, blend: cl.blend }));
+    if (cl.wrapSrc && !pr) {                               // 360°: the part past the seam, at the right end of the raster, fading out
+      const ws = cl.wrapSrc;
+      p.slices.push(M.newSlice(s, out.id, { src: ws, x: cl.out.x + cl.src.w, y: cl.out.y, rot: 0, blend: { l: 0, r: ws.w, t: cl.blend.t, b: cl.blend.b } }));
+    }
     const sv = +o.shiftV || 0;
     const dy = cl.dy - sv / 100 * plan.imgH;              // lens shift up = projector lower, image unchanged
     const side = s.rearProj ? -1 : 1;                     // rear-projection screen: projectors behind it
@@ -587,4 +611,20 @@ export function screenProjection(p, s) {
     watts: rows.reduce((a, x) => a + (+x.pj.watts || 0) * Math.max(1, +x.pj.stack || 1), 0),
     kg: rows.reduce((a, x) => a + (+x.pj.kg || 0) * Math.max(1, +x.pj.stack || 1), 0)
   };
+}
+
+/**
+ * Luminance (cd/m²) of a full-white pixel at the image centre of the brightest projector on its screen: the reference of
+ * the automatic exposure, so a white screen lit by white shows white (not a grey made by an arbitrary 300 cd/m²). 0 = none.
+ */
+export function autoNits(p) {
+  let best = 0;
+  for (const pj of p.projectors || []) {
+    if (pj.visible === false) continue;
+    const s = (p.surfaces || []).find((x) => x.id === (pj.surf || pj.posScr)); if (!s || s.kind !== 'proj' || !s.stage || !s.stage.placed) continue;
+    let fp = null; try { fp = footprint(p, pj, s); } catch (e) { fp = null; }
+    const n = fp && fp.per && fp.per.c ? fp.per.c.nits : 0;
+    if (n > best) best = n;
+  }
+  return best;
 }

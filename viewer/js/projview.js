@@ -13,13 +13,18 @@ export const MAX_PROJ = 8;
 const NEAR = 0.3, FAR = 300;                           // projector camera range (shadow depth precision)
 const REF_NITS = 300;
 
-function receiverShader() {
-  const adds = Array.from({ length: MAX_PROJ }, (_, i) => `  addP(${i}, pTex${i}, pDep${i}, N, acc, lux, cnt);`).join('\n');
-  const samplers = Array.from({ length: MAX_PROJ }, (_, i) => `uniform sampler2D pTex${i}; uniform sampler2D pDep${i};`).join('\n');
+/**
+ * nS = projectors sampled by this shader (2 textures each: image + depth), cut = screen-cut mask sampler.
+ * Kept within the GPU's texture units (16 on Apple GPUs): 8 projectors + the cut mask (17) would not compile there.
+ */
+function receiverShader(nS = MAX_PROJ, cut = false) {
+  const adds = Array.from({ length: nS }, (_, i) => `  addP(${i}, pTex${i}, pDep${i}, N, acc, lux, cnt);`).join('\n');
+  const samplers = Array.from({ length: nS }, (_, i) => `uniform sampler2D pTex${i}; uniform sampler2D pDep${i};`).join('\n');
   return {
     vertexShader: `
-varying vec3 vW; varying vec3 vN;
+varying vec3 vW; varying vec3 vN; varying vec2 vCutUv;
 void main() {
+  vCutUv = uv;
   vec4 lp = vec4(position, 1.0); vec3 ln = normal;
 #ifdef USE_INSTANCING
   lp = instanceMatrix * lp; ln = mat3(instanceMatrix) * ln;
@@ -38,7 +43,8 @@ uniform float pSh[${MAX_PROJ}];
 uniform vec2 pNF;
 ${samplers}
 uniform vec3 base; uniform float amb; uniform float gain; uniform float refNits; uniform int mode; uniform float opacity; uniform float transmit; uniform float selfAmb;
-varying vec3 vW; varying vec3 vN;
+${cut ? 'uniform sampler2D cutMap; uniform float cutOn;' : ''}
+varying vec3 vW; varying vec3 vN; varying vec2 vCutUv;
 vec3 heat(float x) { x = clamp(x, 0.0, 1.0); return clamp(vec3(1.5 - abs(4.0 * x - 3.0), 1.5 - abs(4.0 * x - 2.0), 1.5 - abs(4.0 * x - 1.0)), 0.0, 1.0); }
 float linZ(float d) { float n = pNF.x, f = pNF.y; return 2.0 * n * f / (f + n - (2.0 * d - 1.0) * (f - n)); }
 void addP(int i, sampler2D tx, sampler2D dx, vec3 N, inout vec3 acc, inout float lux, inout float cnt) {
@@ -62,6 +68,7 @@ void addP(int i, sampler2D tx, sampler2D dx, vec3 N, inout vec3 acc, inout float
   acc += t.rgb * t.a * E; lux += E * t.a; cnt += step(0.02, t.a);
 }
 void main() {
+${cut ? '  if (cutOn > 0.5 && texture2D(cutMap, vCutUv).a < 0.5) discard;   // screen cut to the shape of an image' : ''}
   vec3 N = normalize(vN); if (!gl_FrontFacing) N = -N;
   vec3 acc = vec3(0.0); float lux = 0.0; float cnt = 0.0;
 ${adds}
@@ -69,7 +76,7 @@ ${adds}
   vec3 col;
   if (mode == 1) col = cnt > 0.0 ? heat(lux * k * 0.5) : base * (amb + selfAmb);
   else if (mode == 2) col = cnt < 0.5 ? base * amb : (cnt < 1.5 ? vec3(0.18, 0.75, 0.42) : (cnt < 2.5 ? vec3(0.95, 0.78, 0.2) : vec3(0.95, 0.3, 0.25)));
-  else col = base * (amb + selfAmb * (0.55 + 0.45 * max(dot(N, normalize(vec3(0.35, 0.8, 0.5))), 0.0)) + acc * k);   // people keep a soft key light
+  else col = base * (amb + selfAmb * (0.55 + 0.45 * max(dot(N, normalize(vec3(0.35, 0.8, 0.5))), 0.0)) + acc * k * base);   // people keep a soft key light; the screen colour is its reflectance (white = 1)
   gl_FragColor = vec4(col, opacity);
   #include <colorspace_fragment>
 }`
@@ -94,14 +101,24 @@ export class ProjectorLayer {
     this.tplMat = new THREE.MeshNormalMaterial({ side: THREE.DoubleSide, flatShading: true });
     this.depthMat = new THREE.MeshBasicMaterial({ colorWrite: false, side: THREE.DoubleSide });
     this.dirty = true;
-    this.shader = receiverShader();
+    this.shaders = new Map();
     this.mats = new Set();
   }
 
   /** A receiving material (own base colour / gain / opacity, shared projector uniforms). */
-  receiverMaterial({ color = '#E6E6E6', gain = 1, opacity = 1, transmit = false, selfAmb = 0 } = {}) {
-    const uniforms = { ...this.U, base: { value: new THREE.Color(color) }, gain: { value: gain }, opacity: { value: opacity }, transmit: { value: transmit ? 1 : 0 }, selfAmb: { value: selfAmb } };
-    const m = new THREE.ShaderMaterial({ uniforms, vertexShader: this.shader.vertexShader, fragmentShader: this.shader.fragmentShader, side: THREE.DoubleSide, transparent: opacity < 1, depthWrite: opacity >= 1, toneMapped: false });
+  shaderFor(cut) {
+    let sh = this.shaders.get(!!cut);
+    if (!sh) {
+      const r = this.s.renderer3, units = (r && r.capabilities && r.capabilities.maxTextures) || 16;
+      const nS = Math.max(1, Math.min(MAX_PROJ, Math.floor((units - (cut ? 1 : 0)) / 2)));
+      sh = receiverShader(nS, !!cut); this.shaders.set(!!cut, sh);
+    }
+    return sh;
+  }
+  receiverMaterial({ color = '#FFFFFF', gain = 1, opacity = 1, transmit = false, selfAmb = 0, cutTex = null } = {}) {
+    const uniforms = { ...this.U, base: { value: new THREE.Color(color) }, gain: { value: gain }, opacity: { value: opacity }, transmit: { value: transmit ? 1 : 0 }, selfAmb: { value: selfAmb }, cutMap: { value: cutTex }, cutOn: { value: cutTex ? 1 : 0 } };
+    const sh = this.shaderFor(!!cutTex);
+    const m = new THREE.ShaderMaterial({ uniforms, vertexShader: sh.vertexShader, fragmentShader: sh.fragmentShader, side: THREE.DoubleSide, transparent: opacity < 1, depthWrite: opacity >= 1, toneMapped: false });
     m.userData.receiver = true;
     this.mats.add(m);
     return m;
@@ -126,7 +143,8 @@ export class ProjectorLayer {
     for (const [id, e] of this.items) if (!seen.has(id)) { this.root.remove(e.group, e.outline); e.tex.dispose(); if (e.depthRT) e.depthRT.dispose(); if (e.povRT) e.povRT.dispose(); this.items.delete(id); }
     const mode = { image: 0, lux: 1, cover: 2 }[st.projView || 'image'] || 0;
     this.U.mode.value = mode;
-    this.U.refNits.value = REF_NITS / Math.max(0.05, st.projExposure || 1);
+    const autoN = mode === 0 && st.projExpoAuto !== false ? P.autoNits(p) : 0;   // auto: the brightest projector's white = white on screen
+    this.U.refNits.value = autoN > 0 ? autoN : REF_NITS / Math.max(0.05, st.projExposure || 1);
     this.U.amb.value = 0.04 + 0.08 * Math.min(1.5, (st.render && st.render.ambient) ?? 1);
     this.root.visible = true;
     this.shadows = st.projShadows !== false;
@@ -180,7 +198,8 @@ export class ProjectorLayer {
   update(p, force = false) {
     const now = performance.now();
     const list = (p.projectors || []).filter((pj) => pj.visible !== false);
-    if (!force && now - (this.lastTex || 0) < 200) { this.uploadUniforms(p, list); return; }
+    const fast = M.anyAnim(p) || !!(this.s.h.renderer && this.s.h.renderer.liveStamp && /^v/.test(this.s.h.renderer.liveStamp(p) || ''));   // a video playing / the test animation: ~15 i/s
+    if (!force && now - (this.lastTex || 0) < (fast ? 66 : 200)) { this.uploadUniforms(p, list); return; }
     this.lastTex = now;
     for (const pj of list) this.updateTexture(p, pj, this.items.get(pj.id));
     if (this.dirty && now - (this.lastPass || 0) > 120) {
@@ -218,7 +237,11 @@ export class ProjectorLayer {
     for (const c of s.ref.children) if (c !== s.human) { saved.vis.push([c, c.visible]); c.visible = false; }   // floor / grid off, silhouette kept
     for (const e of s.screens.values()) { saved.vis.push([e.outline, e.outline.visible]); e.outline.visible = false; }
     const setMat = (o, m) => { saved.mats.push([o, o.material]); o.material = m; };
-    if (mode === 'depth') scene.overrideMaterial = this.depthMat;
+    if (mode === 'depth') {
+      scene.overrideMaterial = this.depthMat;
+      // rear-projection screen: the light goes through it from behind, its back shell must not cast a shadow on its own front
+      for (const [id, e] of s.screens) { const sf = M.getSurface(p, id); if (sf && sf.kind === 'proj' && sf.rearProj && e.back) { saved.vis.push([e.back, e.back.visible]); e.back.visible = false; } }
+    }
     else {
       scene.background = new THREE.Color(0); scene.fog = null;
       for (const [id, e] of s.screens) {
@@ -325,8 +348,12 @@ export class ProjectorLayer {
     let key;
     if (out) {
       const sls = M.slicesOfOutput(p, out.id);
-      key = JSON.stringify([out, sls, sls.map((sl) => { const s = M.getSurface(p, sl.surfaceId); return s ? R.surfaceBitmap(p, s).key : ''; }), p.style.footer, p.style.info, R.logoVer, !!pj.ceiling, !!pj.rear]);
+      key = JSON.stringify([out, sls, sls.map((sl) => { const s = M.getSurface(p, sl.surfaceId); return s ? R.surfaceBitmap(p, s).key : ''; }), p.style.footer, p.style.info, R.logoVer, !!pj.ceiling, !!pj.rear, R.liveStamp ? R.liveStamp(p) : '']);
     } else key = JSON.stringify(['test', pj.name, pj.resW, pj.resH, pj.color, !!pj.ceiling, !!pj.rear]);
+    // test animation (Apparence > Animation): the projector shows it too — the image moves at ~15 i/s, the mask is kept
+    const anim = !!(out && M.slicesOfOutput(p, out.id).some((sl) => { const s = M.getSurface(p, sl.surfaceId); const st = s && M.effStyle(p, s); return !!(st && st.anim && st.anim.enabled); }));   // v1.50.306: also a screen animated on its own
+    const baseKey = key;
+    if (anim) key += '|a' + Math.floor(performance.now() / 66);
     if (key === e.key) return;
     e.key = key;
     const c = e.texCanvas;
@@ -337,14 +364,19 @@ export class ProjectorLayer {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     if (out) {
       ctx.clearRect(0, 0, w, h);
-      ctx.setTransform(w / out.w, 0, 0, h / out.h, 0, 0);
-      const pp = { ...p, style: { ...p.style, anim: { ...p.style.anim, enabled: false } } };
-      R.drawOutput(ctx, pp, out, { time: 0, smooth: true, blend: 'off' });
+      // the projector shows its input fitted and centred on its raster (black bars), never stretched (v1.50.132)
+      const sf = P.signalFit(pj, out), ax = w / pj.resW * sf.k, ay = h / pj.resH * sf.k, bx = w / pj.resW * sf.ox, by = h / pj.resH * sf.oy;
+      ctx.setTransform(ax, 0, 0, ay, bx, by);
+      const pp = anim ? p : { ...p, style: { ...p.style, anim: { ...p.style.anim, enabled: false } } };
+      R.drawOutput(ctx, pp, out, { time: anim ? Date.now() / 1000 % 86400 : 0, smooth: true, blend: 'off', live: !!(R.liveStamp && R.liveStamp(p)) });   // test media / live input / animation: what the projector really shows
       // alpha = where the slices are, with their soft edges as linear ramps: the shader multiplies light by it
-      const mk = this.maskCanvas || (this.maskCanvas = document.createElement('canvas'));
-      mk.width = w; mk.height = h;
+      const mk = e.maskCanvas || (e.maskCanvas = document.createElement('canvas'));
+      const mkKey = baseKey + '|' + w + 'x' + h;
       const m = mk.getContext('2d');
-      m.setTransform(w / out.w, 0, 0, h / out.h, 0, 0);
+      if (e.maskKey !== mkKey) {
+      e.maskKey = mkKey;
+      mk.width = w; mk.height = h;
+      m.clearRect(0, 0, w, h); m.setTransform(ax, 0, 0, ay, bx, by);
       for (const sl of M.slicesOfOutput(p, out.id)) {
         const src = M.getSurface(p, sl.surfaceId); if (!src || src.visible === false) continue;
         const r = M.sliceRect(sl), d = M.sliceDims(sl), k = d.ow / Math.max(1, sl.src.w), b = sl.blend || {};
@@ -355,6 +387,7 @@ export class ProjectorLayer {
         if (b.r > 0) { const bw = b.r * k; ramp(r.x + r.w, 0, r.x + r.w - bw, 0, r.x + r.w - bw, r.y, bw, r.h); }
         if (b.t > 0) { const bh = b.t * k; ramp(0, r.y, 0, r.y + bh, r.x, r.y, r.w, bh); }
         if (b.b > 0) { const bh = b.b * k; ramp(0, r.y + r.h, 0, r.y + r.h - bh, r.x, r.y + r.h - bh, r.w, bh); }
+      }
       }
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.globalCompositeOperation = 'destination-in'; ctx.drawImage(mk, 0, 0); ctx.globalCompositeOperation = 'source-over';
@@ -441,7 +474,7 @@ export class ProjectorLayer {
     const m4 = new THREE.Matrix4(), pos = new THREE.Vector3(), q4 = new THREE.Quaternion(), sc = new THREE.Vector3();
     if (s.fx && s.fx.crowdRoot) for (const m of s.fx.crowdRoot.children) if (m.isInstancedMesh && m.visible !== false) for (let i = 0; i < m.count; i++) { m.getMatrixAt(i, m4); m4.decompose(pos, q4, sc); addCyl(pos.x, pos.y, pos.z, sc.y * 1.02, 0.2 * sc.x, 'public'); }
     if (s.human && s.human.visible) { s.human.updateMatrixWorld(true); const hp = new THREE.Vector3().setFromMatrixPosition(s.human.matrixWorld); addCyl(hp.x, hp.y, hp.z, 1.8, 0.22, 'silhouette'); }
-    for (const ps of p.stage.people || []) if (ps.visible !== false) addCyl(ps.x, ps.y || 0, ps.z, (ps.h || 1.75) * (ps.arms ? 1.18 : 1.0), 0.22 * (ps.h || 1.75) / 1.75, ps.name);
+    for (const ps of p.stage.people || []) if (ps.visible !== false && !(ps.ref && !p.stage.human)) addCyl(ps.x, ps.y || 0, ps.z, (ps.h || 1.75) * (ps.arms ? 1.18 : 1.0), 0.22 * (ps.h || 1.75) / 1.75, ps.name);
     const hitCyl = (o, d, c) => {
       const ox = o.x - c.x, oz = o.z - c.z, a = d.x * d.x + d.z * d.z;
       if (a < 1e-9) return Infinity;

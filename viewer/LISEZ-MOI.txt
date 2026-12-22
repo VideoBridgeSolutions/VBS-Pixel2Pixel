@@ -1,4 +1,4 @@
-Pixel2Pixel Viewer v0.6.0 — Video Bridge Solutions
+Pixel2Pixel Viewer v0.9.30 — Video Bridge Solutions
 
 Compagnon en lecture seule pour iPad / iPhone (et tout navigateur) : ouvre un projet .p2pmap et affiche,
 écran par écran, les plans de câblage data et d'alimentation (même moteur de rendu que Pixel2Pixel), zoomables,
@@ -24,3 +24,17 @@ Synoptique et racks (Viewer 0.6.0, Pixel2Pixel 1.50.104) :
   Le Viewer affiche alors deux cartes « Synoptique » et « Racks » (zoom, plein écran, téléchargement PNG).
 - Mise à jour : remplacer TOUT le contenu du dossier viewer par celui de ce zip (le dossier js/ contient de nouveaux
   fichiers, dont devices.js et devlib.js). Sur iPad / iPhone, rouvrir l'app une fois en ligne pour charger la nouvelle version.
+
+Contenus multi-médias + mode créateur (Viewer 0.8.0, Pixel2Pixel 1.50.159) :
+- Un contenu = plusieurs médias lus ensemble, chaque écran sur sa zone d'un média (mapping fait dans Pixel2Pixel, verrouillé).
+- Mode créateur (si la présentation l'autorise) : remplacer chaque média par un fichier local, ou créer un contenu sur le
+  même gabarit ; les fichiers restent sur l'appareil. MP4 H.264 / WebM / images (HAP / DXV / NotchLC : dans Pixel2Pixel).
+
+Contenus lus sur les écrans (Viewer 0.7.0, Pixel2Pixel 1.50.157) :
+- Une présentation peut contenir des vidéos / images choisies dans Pixel2Pixel : panneau « Contenus » dans la scène 3D,
+  liste C01, C02… avec titre et description, lecture / pause et barre de temps. Chaque écran LED montre sa partie,
+  chaque projecteur projette la sienne avec ses fondus. Fichier HTML : contenus inclus ; lien : s'ils font moins de 18 Mo.
+
+Écrans de projection (Viewer 0.6.2, Pixel2Pixel 1.50.145) :
+- Les écrans de projection (vidéoprojecteurs, blend) s'affichent dans la liste, le plan (mire) et la scène 3D, avec leur
+  taille, leurs projecteurs et le mode face / rétro. Avant, ils étaient retirés : un projet tout en projection montrait 0 écran.

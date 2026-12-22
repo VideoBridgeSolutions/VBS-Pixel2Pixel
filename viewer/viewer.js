@@ -5,8 +5,13 @@ import * as M from './js/model.js';
 import { drawSurface, Renderer } from './js/render.js';
 import { portRows, circuitRows, safeName } from './js/export.js';
 import * as SHR from './js/share.js';
+import { MediaClock, syncMedia } from './js/mediasync.js';
+import { makeTransport } from './js/transport.js';
+import { bootHtml, BOOT_CSS } from './js/bootanim.js';
+import { renderCalc, renderPix, toolsLabels } from './tools.js';
+import * as DBS from './dbsync.js';
 
-const VERSION = '0.6.0';
+const VERSION = '0.9.30';
 const $ = (s, el = document) => el.querySelector(s);
 const h = (tag, attrs = {}, ...kids) => {
   const el = document.createElement(tag);
@@ -26,29 +31,29 @@ const DICT = {
   fr: {
     open: 'Ouvrir un projet', demo: 'Voir le projet de démo', demoErr: 'Projet de démo indisponible', heroTitle: 'Pixel<span>2</span>Pixel Viewer', heroText: 'Les plans de câblage data et d\'alimentation de chaque écran, sur iPad ou iPhone, même sans réseau. Ouvre le fichier .p2pmap préparé dans Pixel2Pixel, ou la présentation .html reçue (iPhone / iPad : touche « Ouvrir un projet », puis choisis le fichier dans Fichiers).',
     drop: 'Dépose un fichier .p2pmap, .p2pview ou une présentation .html ici, ou touche « Ouvrir un projet ».', recent: 'Projets récents (disponibles hors ligne)', none: 'Aucun projet récent.',
-    screens: 'écrans', ports: 'ports', circuits: 'circuits', procs: 'processeurs', kw: 'kW max', tiles: 'dalles', search: 'Rechercher un écran…', noGroup: 'Sans groupe',
+    screens: 'écrans', ports: 'ports', circuits: 'circuits', procs: 'processeurs', kw: 'kW max', tiles: 'dalles', projScreen: 'Écran de projection', projectors: 'projecteurs', projectorsL: 'Projecteurs', gain: 'Gain', projMode: 'Projection', rearProj: 'Rétroprojection', frontProj: 'Face', search: 'Rechercher un écran…', noGroup: 'Sans groupe',
     data: 'Data', power: 'Alim', pattern: 'Mire', info: 'Écran', size: 'Résolution', grid: 'Dalles', model: 'Modèle', pitch: 'Pitch', phys: 'Taille', weight: 'Poids', wmax: 'Conso max',
     port: 'Port', backup: 'Secours', proc: 'Proc.', load: 'Charge', path: 'Départ → fin', circuit: 'Circuit', phase: 'Phase', multi: 'Multi', amps: 'A', watts: 'W',
-    noPorts: 'Pas de câblage data pour cet écran.', noCircuits: 'Pas de circuit : la consommation des dalles n\'est pas renseignée.', fit: 'Ajuster', full: 'Plein écran', pwdTitle: 'Projet protégé', pwdText: 'Ce projet est protégé par un mot de passe. Demande-le à la personne qui te l\'a envoyé.', pwdLabel: 'Mot de passe', pwdOk: 'Ouvrir', cancel: 'Annuler', pwdBad: 'Mot de passe incorrect', badFile: 'Fichier endommagé ou modifié : il ne peut pas être ouvert', protected: 'Protégé', live: 'En direct', liveAt: 'à jour', offline: 'Hors ligne', updated: 'Projet mis à jour par le bureau d\'études (rév. {n})', shareGone: 'Ce partage a été arrêté : la dernière version reçue reste disponible.', shareErr: 'Lien de partage indisponible', noServer: 'Serveur de partage non configuré', loadingShare: 'Récupération du projet partagé…', rev: 'rév.', stage: 'Scène 3D', stageOpen: 'Voir la scène 3D', stageText: 'Mise en situation de tous les écrans, avec les points de vue enregistrés dans le projet.', views: 'Points de vue', vPersp: 'Perspective', vFront: 'Public', vFoh: 'Régie', vTop: 'Dessus', vSide: 'Côté', playSeq: 'Séquence moteurs', stopSeq: 'Stop', loading3d: 'Chargement de la 3D…', err3d: 'La 3D n\'est pas disponible sur cet appareil', screensBtn: 'Écrans', loadErr: 'Fichier illisible', opened: 'Projet ouvert', removed: 'Retiré de la liste',
+    noPorts: 'Pas de câblage data pour cet écran.', noCircuits: 'Pas de circuit : la consommation des dalles n\'est pas renseignée.', fit: 'Ajuster', full: 'Plein écran', pwdTitle: 'Projet protégé', pwdText: 'Ce projet est protégé par un mot de passe. Demande-le à la personne qui te l\'a envoyé.', pwdLabel: 'Mot de passe', pwdOk: 'Ouvrir', cancel: 'Annuler', pwdBad: 'Mot de passe incorrect', badFile: 'Fichier endommagé ou modifié : il ne peut pas être ouvert', protected: 'Protégé', live: 'En direct', liveAt: 'à jour', offline: 'Hors ligne', updated: 'Projet mis à jour par le bureau d\'études (rév. {n})', shareGone: 'Ce partage a été arrêté : la dernière version reçue reste disponible.', shareErr: 'Lien de partage indisponible', noServer: 'Serveur de partage non configuré', loadingShare: 'Récupération du projet partagé…', rev: 'rév.', stage: 'Scène 3D', stageOpen: 'Voir la scène 3D', stageText: 'Mise en situation de tous les écrans, avec les points de vue enregistrés dans le projet.', views: 'Points de vue', vPersp: 'Perspective', vFront: 'Public', vFoh: 'Régie', vTop: 'Dessus', vSide: 'Côté', playSeq: 'Séquence moteurs', stopSeq: 'Stop', loading3d: 'Chargement de la 3D…', err3d: 'La 3D n\'est pas disponible sur cet appareil', screensBtn: 'Écrans', loadErr: 'Fichier illisible', mdTitle: 'Contenus', mdNone: 'Mire', mdPlay: 'Lecture', mdPause: 'Pause', mdErr: 'Média illisible sur cet appareil (HAP / DXV / NotchLC : utilisez un MP4 H.264, un WebM ou une image)', mdCreator: 'Vos médias (le mapping est verrouillé)', mdCreatorHint: 'Choisissez un contenu pour y tester vos propres médias.', mdExpected: 'attendu {w} × {h}', mdEmpty: 'à fournir', mdRatio: 'Proportions différentes du média attendu : l\'image sera déformée.', mdChoose: 'Choisir…', mdReplace: 'Remplacer…', mdRestore: 'Rétablir le média d\'origine', mdNew: 'Nouveau contenu (même gabarit)', mdMine: 'Mon contenu {n}', mdChart: 'Mire', opening: 'Ouverture du projet…', mdMin: 'Réduire', mdMax: 'Afficher', mdChartCl: 'Content Layout « {n} »', clvBtn: 'Plan', clvH: 'Ouvrir le Content Layout de ce média, avec les coordonnées de chaque écran', clvNote: 'coordonnées en pixels du média, origine en haut à gauche', clvScreen: 'Écran', clvSize: 'Zone (L × H)', clvRot: 'Rotation', clvFlip: 'Miroir', clvScale: 'Échelle', clvYes: 'oui', clvNone: 'Aucun écran ne prend ce média.', mdChartH: 'Afficher la mire de calage de ce média : la zone de chaque écran, son nom, sa taille et le haut de l\'écran (▲)', mdProxy: 'proxy {p} %', mdApp: 'Mode créateur — Pixel2Pixel', opened: 'Projet ouvert', removed: 'Retiré de la liste',
     presentation: 'Présentation', presBy: 'Présentation Pixel2Pixel', presDate: 'préparée le', outputs: 'Outputs', output: 'Output', outRes: 'Résolution', slices: 'Slices', screen: 'Écran', at: 'Position', inSize: 'Entrée', download: 'Télécharger (PNG)', dlDone: 'Image enregistrée', dlFail: 'Téléchargement impossible', dlBig: 'Image réduite à {w}×{h} (limite de l\'appareil)', noOutputs: 'Les outputs arrivent avec Pixel2Pixel 1.49.3 : demande une nouvelle publication au bureau d\'études.',
     opened_at: 'ouvert le', readOnly: 'Lecture seule — les modifications se font dans Pixel2Pixel sur ordinateur.', redund: 'Redondance', mains: 'Arrivée', saved: 'Gardé sur cet appareil'
   },
   en: {
     open: 'Open a project', demo: 'See the demo project', demoErr: 'Demo project unavailable', heroTitle: 'Pixel<span>2</span>Pixel Viewer', heroText: 'The data cabling and power plans of every screen, on iPad or iPhone, even offline. Open the .p2pmap file prepared in Pixel2Pixel, or the .html presentation you received (iPhone / iPad: tap “Open a project”, then pick the file in Files).',
     drop: 'Drop a .p2pmap, .p2pview or .html presentation file here, or tap “Open a project”.', recent: 'Recent projects (available offline)', none: 'No recent project.',
-    screens: 'screens', ports: 'ports', circuits: 'circuits', procs: 'processors', kw: 'kW max', tiles: 'cabinets', search: 'Search a screen…', noGroup: 'No group',
+    screens: 'screens', ports: 'ports', circuits: 'circuits', procs: 'processors', kw: 'kW max', tiles: 'cabinets', projScreen: 'Projection screen', projectors: 'projectors', projectorsL: 'Projectors', gain: 'Gain', projMode: 'Projection', rearProj: 'Rear projection', frontProj: 'Front', search: 'Search a screen…', noGroup: 'No group',
     data: 'Data', power: 'Power', pattern: 'Pattern', info: 'Screen', size: 'Resolution', grid: 'Cabinets', model: 'Model', pitch: 'Pitch', phys: 'Size', weight: 'Weight', wmax: 'Max power',
     port: 'Port', backup: 'Backup', proc: 'Proc.', load: 'Load', path: 'Start → end', circuit: 'Circuit', phase: 'Phase', multi: 'Multi', amps: 'A', watts: 'W',
-    noPorts: 'No data cabling for this screen.', noCircuits: 'No circuit: the cabinet power is not set.', fit: 'Fit', full: 'Full screen', pwdTitle: 'Protected project', pwdText: 'This project is protected by a password. Ask the person who sent it.', pwdLabel: 'Password', pwdOk: 'Open', cancel: 'Cancel', pwdBad: 'Wrong password', badFile: 'Damaged or modified file: it cannot be opened', protected: 'Protected', live: 'Live', liveAt: 'up to date', offline: 'Offline', updated: 'Project updated by the design office (rev. {n})', shareGone: 'This share was stopped: the last version received stays available.', shareErr: 'Share link unavailable', noServer: 'Share server not configured', loadingShare: 'Fetching the shared project…', rev: 'rev.', stage: '3D stage', stageOpen: 'See the 3D stage', stageText: 'All screens in place, with the viewpoints saved in the project.', views: 'Viewpoints', vPersp: 'Perspective', vFront: 'Audience', vFoh: 'FOH', vTop: 'Top', vSide: 'Side', playSeq: 'Motor sequence', stopSeq: 'Stop', loading3d: 'Loading 3D…', err3d: '3D is not available on this device', screensBtn: 'Screens', loadErr: 'Unreadable file', opened: 'Project opened', removed: 'Removed from the list',
+    noPorts: 'No data cabling for this screen.', noCircuits: 'No circuit: the cabinet power is not set.', fit: 'Fit', full: 'Full screen', pwdTitle: 'Protected project', pwdText: 'This project is protected by a password. Ask the person who sent it.', pwdLabel: 'Password', pwdOk: 'Open', cancel: 'Cancel', pwdBad: 'Wrong password', badFile: 'Damaged or modified file: it cannot be opened', protected: 'Protected', live: 'Live', liveAt: 'up to date', offline: 'Offline', updated: 'Project updated by the design office (rev. {n})', shareGone: 'This share was stopped: the last version received stays available.', shareErr: 'Share link unavailable', noServer: 'Share server not configured', loadingShare: 'Fetching the shared project…', rev: 'rev.', stage: '3D stage', stageOpen: 'See the 3D stage', stageText: 'All screens in place, with the viewpoints saved in the project.', views: 'Viewpoints', vPersp: 'Perspective', vFront: 'Audience', vFoh: 'FOH', vTop: 'Top', vSide: 'Side', playSeq: 'Motor sequence', stopSeq: 'Stop', loading3d: 'Loading 3D…', err3d: '3D is not available on this device', screensBtn: 'Screens', loadErr: 'Unreadable file', mdTitle: 'Contents', mdNone: 'Test pattern', mdPlay: 'Play', mdPause: 'Pause', mdErr: 'Media cannot be played on this device (HAP / DXV / NotchLC: use an H.264 MP4, a WebM or an image)', mdCreator: 'Your media (the mapping is locked)', mdCreatorHint: 'Pick a content to test your own media in it.', mdExpected: 'expected {w} × {h}', mdEmpty: 'to provide', mdRatio: 'Proportions differ from the expected media: the picture will be distorted.', mdChoose: 'Choose…', mdReplace: 'Replace…', mdRestore: 'Restore the original media', mdNew: 'New content (same template)', mdMine: 'My content {n}', mdChart: 'Chart', opening: 'Opening the project…', mdMin: 'Minimise', mdMax: 'Show', mdChartCl: 'Content Layout "{n}"', clvBtn: 'Layout', clvH: "Open this media's Content Layout, with each screen's coordinates", clvNote: 'coordinates in media pixels, origin top left', clvScreen: 'Screen', clvSize: 'Zone (W × H)', clvRot: 'Rotation', clvFlip: 'Mirror', clvScale: 'Scale', clvYes: 'yes', clvNone: 'No screen takes this media.', mdChartH: "Show this media's alignment chart: each screen's zone, its name, its size and the top of the screen (▲)", mdProxy: 'proxy {p} %', mdApp: 'Creator mode — Pixel2Pixel', opened: 'Project opened', removed: 'Removed from the list',
     presentation: 'Presentation', presBy: 'Pixel2Pixel presentation', presDate: 'prepared on', outputs: 'Outputs', output: 'Output', outRes: 'Resolution', slices: 'Slices', screen: 'Screen', at: 'Position', inSize: 'Input', download: 'Download (PNG)', dlDone: 'Image saved', dlFail: 'Download failed', dlBig: 'Image reduced to {w}×{h} (device limit)', noOutputs: 'Outputs come with Pixel2Pixel 1.49.3: ask the design office to publish again.',
     opened_at: 'opened', readOnly: 'Read only — edits are made in Pixel2Pixel on a computer.', redund: 'Redundancy', mains: 'Mains', saved: 'Kept on this device'
   }
 };
 let lang = (() => { try { return localStorage.getItem('p2pv.lang') || (navigator.language || 'fr').slice(0, 2); } catch (_) { return 'fr'; } })();
 if (!DICT[lang]) lang = 'en';
-Object.assign(DICT.fr, { synTitle: 'Synoptique', synText: 'Schéma de câblage des appareils, zoomable', racksTitle: 'Racks', racksText: '{n} rack(s) · faces avant et arrière', htmlFile: 'ce fichier est une page web, pas un projet. Ouvre le .p2pmap, le .p2pview ou la présentation .html exportée par Pixel2Pixel.', oldFile: 'format inconnu : ouvre un .p2pmap, un .p2pview ou une présentation .html de Pixel2Pixel.' });
-Object.assign(DICT.en, { synTitle: 'Synoptic', synText: 'Device cabling diagram, zoomable', racksTitle: 'Racks', racksText: '{n} rack(s) · front and rear', htmlFile: 'this file is a web page, not a project. Open the .p2pmap, .p2pview or the presentation .html exported by Pixel2Pixel.', oldFile: 'unknown format: open a Pixel2Pixel .p2pmap, .p2pview or presentation .html.' });
-const t = (k) => (DICT[lang] && DICT[lang][k]) || DICT.en[k] || k;
+Object.assign(DICT.fr, { devTip: 'Touche un appareil pour voir sa fiche', synTitle: 'Synoptique', synText: 'Schéma de câblage des appareils, zoomable', racksTitle: 'Racks', racksText: '{n} rack(s) · faces avant et arrière', htmlFile: 'ce fichier est une page web, pas un projet. Ouvre le .p2pmap, le .p2pview ou la présentation .html exportée par Pixel2Pixel.', oldFile: 'format inconnu : ouvre un .p2pmap, un .p2pview ou une présentation .html de Pixel2Pixel.' });
+Object.assign(DICT.en, { devTip: 'Tap a device to see its sheet', synTitle: 'Synoptic', synText: 'Device cabling diagram, zoomable', racksTitle: 'Racks', racksText: '{n} rack(s) · front and rear', htmlFile: 'this file is a web page, not a project. Open the .p2pmap, .p2pview or the presentation .html exported by Pixel2Pixel.', oldFile: 'unknown format: open a Pixel2Pixel .p2pmap, .p2pview or presentation .html.' });
+const t = (k, v = null) => { const x = (DICT[lang] && DICT[lang][k]) || DICT.en[k] || k; return v ? x.replace(/\{(\w+)\}/g, (m, n) => (n in v ? String(v[n]) : m)) : x; };
 const fmt = (n, d = 0) => (Number(n) || 0).toLocaleString(lang === 'fr' ? 'fr-FR' : 'en-GB', { maximumFractionDigits: d, minimumFractionDigits: d });
 const tileRef = (tl) => (tl ? `C${tl.c + 1}·R${tl.r + 1}` : '—');
 function toast(msg, kind = '') {
@@ -77,12 +82,12 @@ const DB = (() => {
 })();
 
 // ------------------------------------------------------------------ state
-const S = { p: null, rec: null, screen: null, output: null, tab: 'data', q: '', view3d: false, extra: null, rackI: 0 };
+const S = { p: null, rec: null, screen: null, output: null, tab: 'data', q: '', view3d: false, extra: null, rackI: 0, tool: null };   // tool: 'calc' | 'pix' (v0.9.21)
 // standalone presentation (one file, no install): the project is embedded in the page; _present = what the client may see
 const EMBED = document.getElementById('p2p-embed');
 const PRESENT = !!(EMBED && EMBED.textContent.trim().startsWith('{'));
 const can = (k) => !(S.p && S.p._present) || S.p._present[k] !== false;
-const planTabs = () => [['data', t('data')], ['power', t('power')], ['pattern', t('pattern')]].filter(([k]) => can(k));
+const planTabs = (s = S.screen) => [['data', t('data')], ['power', t('power')], ['pattern', t('pattern')]].filter(([k]) => can(k) && !(s && s.kind === 'proj' && k !== 'pattern'));   // projection screen: no cabinets, cabling or circuits
 // 2D renderer of the app: test patterns with label / logos / texts, outputs (slices, footer). Logos decode asynchronously.
 let assetTimer = 0;
 const R2 = new Renderer(() => { clearTimeout(assetTimer); assetTimer = setTimeout(() => { if (S.p && !S.view3d) render(); }, 120); });
@@ -95,9 +100,14 @@ function loadProject(text, name) {
   const raw = JSON.parse(text);
   const p = M.normalizeProject(raw);
   p._views = raw._views && typeof raw._views === 'object' ? raw._views : null;   // synoptic / racks drawn by the app (VBS licence)
-  p.surfaces = p.surfaces.filter((s) => s.kind !== 'proj');
   p._brandLock = raw._brandLock !== false; p._noStage = !!raw._noStage; p._present = raw._present || null;
   return p;
+}
+/** Loading animation in the identity of the app icon (v1.50.172): the LED wall lighting up, then mapped. */
+function bootBox(text) {
+  if (!document.getElementById('p2p-bootcss')) { const st = document.createElement('style'); st.id = 'p2p-bootcss'; st.textContent = BOOT_CSS; document.head.append(st); }
+  const d = h('div', { class: 'loading3d boot' }); d.innerHTML = `<div>${bootHtml()}<p></p></div>`; d.querySelector('p').textContent = text;
+  return d;
 }
 /** Ask a password in the page (iOS: no prompt()). Resolves null when cancelled. */
 function askPassword(name, bad) {
@@ -126,6 +136,7 @@ async function decodeAny(text, name, rec = {}) {
     const r = await decodeAny(u.pkg, u.title || name, {});
     if (!r) return null;
     r.project._present = r.project._present || {};
+    if (u.media && u.media.length) r.project._mediaUrls = u.media.map((m) => ({ id: m.id, name: m.name, note: m.note, kind: m.kind, mime: m.mime, url: URL.createObjectURL(new Blob([m.bytes], { type: m.mime })) }));
     return { ...r, meta: { ...(r.meta || {}), prot: info.password ? 'password' : 'present' }, password: info.password ? password : '' };
   }
   if (!SHR.isViewerPackage(text)) return { project: loadProject(text, name), meta: null };
@@ -135,7 +146,7 @@ async function decodeAny(text, name, rec = {}) {
     if (info.prot === 'password' && !password) { password = await askPassword(info.name || name, bad); if (password == null) return null; }
     try {
       const r = await SHR.decodeViewerPackage(text, { password, key: rec.share ? rec.share.key : '' });
-      const p = M.normalizeProject(r.project); p.surfaces = p.surfaces.filter((s) => s.kind !== 'proj'); p.viewerOnly = true; p._views = r.project._views && typeof r.project._views === 'object' ? r.project._views : null; p._brandLock = r.project._brandLock !== false; p._noStage = !!r.project._noStage; p._present = r.project._present || null;
+      const p = M.normalizeProject(r.project); p.viewerOnly = true; p._views = r.project._views && typeof r.project._views === 'object' ? r.project._views : null; p._brandLock = r.project._brandLock !== false; p._noStage = !!r.project._noStage; p._synOnly = !!r.project._synOnly; p._present = r.project._present || null; p._media = Array.isArray(r.project._media) ? r.project._media : null; p._contents = Array.isArray(r.project._contents) ? r.project._contents : null;
       return { project: p, meta: r.meta, password };
     } catch (e) {
       if (e.code === 'password' && info.prot === 'password') { password = ''; bad = true; continue; }
@@ -145,15 +156,24 @@ async function decodeAny(text, name, rec = {}) {
 }
 async function openText(text, name, keep = true, extra = {}) {
   let r;
-  try { r = await decodeAny(text, name, extra); } catch (e) { toast(t('loadErr') + ' — ' + (e.message || e), 'err'); return; }
-  if (!r) return;
+  // a large file / presentation takes a moment to decrypt: the loading animation (under the password window), v1.50.173
+  let boot = null; const bt = setTimeout(() => { boot = h('div', { class: 'bootov' }, bootBox(t('opening'))); document.body.append(boot); }, 150);
+  const unboot = () => { clearTimeout(bt); if (boot) boot.remove(); };
+  try { r = await decodeAny(text, name, extra); } catch (e) { unboot(); toast(t('loadErr') + ' — ' + (e.message || e), 'err'); return; }
+  if (!r) { unboot(); return; }
+  await new Promise((res) => setTimeout(res, 0));
+  try { await openDecoded(r, text, name, keep, extra); } finally { unboot(); }
+}
+async function openDecoded(r, text, name, keep, extra) {
   const p = r.project;
   const id = extra.share ? 'share:' + extra.share.id : (name || p.name || 'projet').toLowerCase();
   const rec = { id, name: name || p.name, project: (p._present && p._present.title) || p.name, at: Date.now(), text, screens: p.surfaces.length, prot: r.meta ? r.meta.prot : null,
     ...(r.password ? { password: r.password } : {}), ...(extra.share ? { share: extra.share } : {}) };
   if (keep) await DB.put(rec);
-  S.p = p; S.rec = rec; S.screen = null; S.output = null; S.q = ''; S.view3d = false; S.extra = null; S.rackI = 0; ST.synced = null; S.pv = {}; useProject(p);
+  S.p = p; S.rec = rec; S.screen = null; S.output = null; S.q = ''; S.view3d = false; S.extra = p._synOnly && p._views && p._views.syn ? 'syn' : null;   // v1.50.342: synoptic-only link: straight to the drawing S.rackI = 0; S.synI = 0; ST.synced = null; S.pv = {}; useProject(p);
   history.pushState({ v: 'project' }, '');
+  // a 3D presentation / one with contents opens straight on the 3D stage (v1.50.169); « back » shows the screens
+  if (!p._noStage && can('stage') && p._present && (p._present.scene || (Array.isArray(p._contents) && p._contents.length))) { S.view3d = true; history.pushState({ v: 'stage' }, ''); }
   render();
   if (rec.share) checkShare(true);
 }
@@ -169,7 +189,7 @@ async function shareFetch(share, rev) {
   return j;
 }
 async function openShareLink(sh) {
-  const box = h('div', { class: 'toast' }, t('loadingShare')); document.body.append(box);
+  const box = h('div', { class: 'bootov' }, bootBox(t('loadingShare'))); document.body.append(box);
   try {
     const old = await DB.get('share:' + sh.id);
     const j = await shareFetch(sh, 0).catch((e) => { if (old) return { ok: false, offline: true }; throw e; });
@@ -291,16 +311,45 @@ function render() {
   const main = $('#main');
   main.className = '';
   main.innerHTML = '';
-  $('#btnBack').hidden = !S.p || (PRESENT && !S.screen && !S.output && !S.view3d && !S.extra);
+  $('#btnBack').hidden = !S.tool && (!S.p || (PRESENT && !S.screen && !S.output && !S.view3d && !S.extra));
+  tabBar();
   $('#title').textContent = S.p ? (S.screen ? S.screen.name : S.output ? S.output.name : S.view3d ? t('stage') : S.extra === 'syn' ? t('synTitle') : S.extra === 'racks' ? t('racksTitle') : S.p.name) : '';
   liveBadge();
   if (ST.stage && !S.view3d) { ST.stage.deactivate(); stopSeq(); }
+  if (S.tool) { $('#title').textContent = toolsLabels(lang)[S.tool]; return S.tool === 'calc' ? renderCalc(main, toolCtx()) : renderPix(main, toolCtx()); }
   if (!S.p) return renderHome(main);
   if (S.view3d) return renderStage(main);
   if (S.screen) return renderPlan(main);
   if (S.output) return renderOutputView(main);
   if (S.extra) return renderViews(main);
   return renderProject(main);
+}
+
+// ------------------------------------------------------------------ v0.9.21: tools (calculator, quick pixel map) + tab bar
+function toolCtx() {
+  return { h, lang, go: (tool) => openTool(tool, true), saveCanvas,
+    download: (name, text) => { const b = new Blob([text], { type: 'application/json' }); const f = new File([b], name, { type: 'application/json' });
+      if (IOS && navigator.canShare && navigator.canShare({ files: [f] })) { navigator.share({ files: [f], title: name }).catch(() => {}); return; }
+      const u = URL.createObjectURL(b); const a = h('a', { href: u, download: name }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 30000); } };
+}
+function openTool(tool, replace = false) {
+  if (S.tool === tool) return;
+  if (S.tool || replace) history.replaceState({ v: 'tool' }, ''); else history.pushState({ v: 'tool' }, '');
+  S.tool = tool; render(); window.scrollTo(0, 0);
+}
+function tabBar() {
+  let nav = document.getElementById('tabs');
+  if (PRESENT) { if (nav) nav.remove(); return; }
+  const L = toolsLabels(lang);
+  if (!nav) { nav = h('nav', { id: 'tabs', 'aria-label': 'Navigation' }); document.body.append(nav); document.body.classList.add('has-tabs'); }
+  const ic = { home: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>', calc: '<rect x="4" y="2" width="16" height="20" rx="2"/><path d="M8 6h8M8 11h2M14 11h2M8 15h2M14 15h2"/>', pix: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18M9 3v18M15 3v18"/>' };
+  const cur = S.tool || 'home';
+  nav.innerHTML = '';
+  for (const [k, lb] of [['home', S.p ? (S.p.name.length > 14 ? S.p.name.slice(0, 13) + '…' : S.p.name) : (lang === 'fr' ? 'Projets' : 'Projects')], ['calc', L.calc], ['pix', lang === 'fr' ? 'Pixelmap' : 'Pixel map']]) {
+    const b = h('button', { type: 'button', class: cur === k ? 'on' : '', 'aria-current': cur === k ? 'page' : null, onclick: () => { if (k === 'home') { if (S.tool) history.back(); } else openTool(k); } });
+    b.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${ic[k]}</svg>`; b.append(h('span', {}, lb));
+    nav.append(b);
+  }
 }
 
 async function renderHome(main) {
@@ -315,7 +364,11 @@ async function renderHome(main) {
     list.length ? h('div', { class: 'rlist' }, list.map((r) => h('div', { class: 'ritem', onclick: () => openText(r.text, r.name, true, { share: r.share, password: r.password }) },
       h('div', { class: 'grow' }, h('b', {}, r.project || r.name), h('div', { class: 'meta' }, `${r.share ? '● ' + t('live') + ' · ' : r.prot ? '🔒 ' : ''}${r.screens} ${t('screens')} · ${t('opened_at')} ${new Date(r.at).toLocaleString(lang === 'fr' ? 'fr-FR' : 'en-GB', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}`)),
       h('button', { class: 'del', 'aria-label': 'remove', onclick: async (e) => { e.stopPropagation(); await DB.del(r.id); toast(t('removed')); render(); } }, '✕')))) : h('div', { class: 'note' }, t('none')));
-  main.append(hero, rec);
+  const TL = toolsLabels(lang);
+  const tools = h('div', { class: 'recent tools-home' }, h('h2', {}, TL.toolsH), h('div', { class: 'ttiles' },
+    h('button', { class: 'ttile', type: 'button', onclick: () => openTool('calc') }, h('b', {}, TL.calc), h('span', {}, TL.calcH)),
+    h('button', { class: 'ttile', type: 'button', onclick: () => openTool('pix') }, h('b', {}, TL.pix), h('span', {}, TL.pixH))));
+  main.append(hero, tools, rec);
   ['dragenter', 'dragover'].forEach((ev) => main.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add('over'); }));
   ['dragleave', 'drop'].forEach((ev) => main.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove('over'); }));
   main.addEventListener('drop', (e) => { const f = e.dataTransfer && e.dataTransfer.files[0]; if (f) openFile(f); });
@@ -324,6 +377,7 @@ async function renderHome(main) {
 function renderProject(main) {
   const p = S.p;
   const sum = M.cablingSummary(p);
+  const led = p.surfaces.some((x) => x.kind !== 'proj');   // LED figures only when there are LED screens
   if (p._present) {   // presentation: from the standalone file or from a presentation link
     const pr = p._present;
     document.title = (pr.title || p.name) + ' — Pixel2Pixel';
@@ -331,11 +385,11 @@ function renderProject(main) {
       h('div', { class: 'meta r' }, `${t('presBy')}${pr.date ? ' · ' + t('presDate') + ' ' + new Date(pr.date).toLocaleDateString(lang === 'fr' ? 'fr-FR' : 'en-GB') : ''}`)));
   }
   main.append(h('div', { class: 'kpis' },
-    kpi(p.surfaces.length, t('screens')), kpi(sum.tiles, t('tiles')), can('data') ? kpi(sum.ports, t('ports')) : null, can('data') ? kpi(sum.procs || 0, t('procs')) : null, can('power') ? kpi(sum.circuits, t('circuits')) : null, can('power') ? kpi(fmt((sum.wattsMax || 0) / 1000, 1), t('kw')) : null));
+    kpi(p.surfaces.length, t('screens')), led ? kpi(sum.tiles, t('tiles')) : null, (p.projectors || []).length ? kpi(p.projectors.length, t('projectors')) : null, led && can('data') ? kpi(sum.ports, t('ports')) : null, led && can('data') ? kpi(sum.procs || 0, t('procs')) : null, led && can('power') ? kpi(sum.circuits, t('circuits')) : null, led && can('power') ? kpi(fmt((sum.wattsMax || 0) / 1000, 1), t('kw')) : null));
   if (!p._noStage && can('stage')) main.append(h('button', { class: 'stagecard', onclick: () => { S.view3d = true; history.pushState({ v: 'stage' }, ''); render(); } },
     h('div', { class: 'ic3d' }), h('div', { class: 'grow' }, h('b', {}, t('stageOpen')), h('div', { class: 'meta' }, t('stageText'))), h('span', { class: 'chev' }, '›')));
   const V = p._views || {};
-  if (V.syn && V.syn.svg) main.append(h('button', { class: 'stagecard syn', onclick: () => { S.extra = 'syn'; history.pushState({ v: 'syn' }, ''); render(); } },
+  if (V.syn && V.syn.svg) main.append(h('button', { class: 'stagecard syn', onclick: () => { S.extra = 'syn'; S.synI = 0; history.pushState({ v: 'syn' }, ''); render(); } },
     h('div', { class: 'icsyn' }), h('div', { class: 'grow' }, h('b', {}, t('synTitle')), h('div', { class: 'meta' }, t('synText'))), h('span', { class: 'chev' }, '›')));
   if (Array.isArray(V.racks) && V.racks.length) main.append(h('button', { class: 'stagecard racks', onclick: () => { S.extra = 'racks'; S.rackI = 0; history.pushState({ v: 'racks' }, ''); render(); } },
     h('div', { class: 'icrack' }), h('div', { class: 'grow' }, h('b', {}, t('racksTitle')), h('div', { class: 'meta' }, t('racksText').replace('{n}', V.racks.length))), h('span', { class: 'chev' }, '›')));
@@ -373,8 +427,9 @@ function card(p, s) {
   const st = M.surfaceStats(p, s), ti = M.tileInfo(s);
   const c = can('pattern') ? renderSurface(p, s, 'pattern', 260) : h('div', { class: 'nocv' });
   return h('button', { class: 'card', onclick: () => { S.screen = s; history.pushState({ v: 'plan' }, ''); render(); } }, c,
-    h('div', { class: 'grow' }, h('b', {}, s.name), h('div', { class: 'meta' }, `${s.w}×${s.h} px · ${ti.cols}×${ti.rows}`),
-      h('div', {}, can('data') ? h('span', { class: 'chip' }, `${st.ports} ${t('ports')}`) : null, can('power') ? h('span', { class: 'chip' }, `${st.circuits} ${t('circuits')}`) : null)));
+    h('div', { class: 'grow' }, h('b', {}, s.name), h('div', { class: 'meta' }, s.kind === 'proj' ? `${s.w}×${s.h} px · ${t('projScreen')}` : `${s.w}×${s.h} px · ${ti.cols}×${ti.rows}`),
+      s.kind === 'proj' ? h('div', {}, h('span', { class: 'chip' }, `${(p.projectors || []).filter((x) => x.surf === s.id).length} ${t('projectors')}`))
+        : h('div', {}, can('data') ? h('span', { class: 'chip' }, `${st.ports} ${t('ports')}`) : null, can('power') ? h('span', { class: 'chip' }, `${st.circuits} ${t('circuits')}`) : null)));
 }
 
 function renderPlan(main) {
@@ -404,27 +459,97 @@ function svgCanvas(svg, key) {
   pr.catch(() => SVG_CV.delete(key));
   return pr;
 }
+/** 0.9.30: sharp zoom — the part of the drawing on screen rendered again from the SVG at the screen's resolution
+ *  (the whole-drawing canvas is capped at 4096 px a side for iOS; zoomed in, it was blurred / pixelated). */
+function svgDetail(svg, srcW) {
+  const vb = (svg.match(/viewBox="([-\d.e]+) ([-\d.e]+) ([\d.e]+) ([\d.e]+)"/) || []).slice(1, 5).map(Number);
+  if (vb.length < 4 || !vb[2]) return null;
+  const k = srcW / vb[2];                                            // canvas px per SVG unit
+  let job = 0;
+  return (x, y, w, h, pw, ph) => new Promise((ok) => {
+    const my = ++job;
+    const vx = vb[0] + x / k, vy = vb[1] + y / k, vw = w / k, vh = h / k;
+    const head = svg.match(/^<svg[^>]*>/); if (!head) { ok(null); return; }
+    const h2 = head[0].replace(/viewBox="[^"]*"/, `viewBox="${vx} ${vy} ${vw} ${vh}"`).replace(/ width="[\d.]+"/, ` width="${pw}"`).replace(/ height="[\d.]+"/, ` height="${ph}"`).replace(/ preserveAspectRatio="[^"]*"/, '') .replace(/^<svg /, '<svg preserveAspectRatio="none" ');
+    const url = URL.createObjectURL(new Blob([h2 + svg.slice(head[0].length)], { type: 'image/svg+xml' }));
+    const img = new Image();
+    img.onload = () => { URL.revokeObjectURL(url); if (my !== job) { ok(null); return; } const c = document.createElement('canvas'); c.width = pw; c.height = ph; const g = c.getContext('2d'); g.fillStyle = '#0F1217'; g.fillRect(0, 0, pw, ph); g.drawImage(img, 0, 0, pw, ph); ok({ c, x, y, w, h }); };
+    img.onerror = () => { URL.revokeObjectURL(url); ok(null); };
+    img.src = url;
+  });
+}
 /** Synoptic or racks drawn by the desktop app (VBS licence): same zoom view as the plans, PNG download. */
 async function renderViews(main) {
   const V = (S.p && S.p._views) || {}, racks = Array.isArray(V.racks) ? V.racks : [];
+  const syns = Array.isArray(V.syns) && V.syns.length ? V.syns : V.syn ? [V.syn] : [];   // several synoptics (one per room) since app 1.50.177
   const isSyn = S.extra === 'syn', r = isSyn ? null : racks[Math.min(S.rackI, racks.length - 1)];
-  const svg = isSyn ? V.syn && V.syn.svg : r && r.svg;
+  const sy = isSyn ? syns[Math.min(S.synI || 0, syns.length - 1)] : null;
+  const svg = isSyn ? sy && sy.svg : r && r.svg;
   if (!svg) { S.extra = null; render(); return; }
-  const key = (S.rec && S.rec.id || S.p.name) + '|' + (isSyn ? 'syn' : 'rack' + S.rackI) + '|' + svg.length;
+  const key = (S.rec && S.rec.id || S.p.name) + '|' + (isSyn ? 'syn' + (S.synI || 0) : 'rack' + S.rackI) + '|' + svg.length;
   const wait = h('div', { class: 'note', style: { padding: '24px' } }, '…'); main.append(wait);
   let cv; try { cv = await svgCanvas(svg, key); } catch (_) { wait.textContent = t('loadErr'); return; }
   if (!main.isConnected || !S.extra) return;
   wait.remove();
-  const tabs = !isSyn && racks.length > 1 ? h('div', { class: 'seg ptabs' }, racks.map((x, i) => h('button', { class: i === S.rackI ? 'on' : '', onclick: () => { S.rackI = i; render(); } }, x.name || `Rack ${i + 1}`))) : null;
-  const name = (S.p.name || 'projet') + ' - ' + (isSyn ? t('synTitle') : (r.name || 'rack'));
-  zoomView(main, cv, { tabs, side: null, key, download: can('download') ? () => saveCanvas(cv, name, true) : null });
+  const tabs = !isSyn && racks.length > 1 ? h('div', { class: 'seg ptabs' }, racks.map((x, i) => h('button', { class: i === S.rackI ? 'on' : '', onclick: () => { S.rackI = i; render(); } }, x.name || `Rack ${i + 1}`)))
+    : isSyn && syns.length > 1 ? h('div', { class: 'seg ptabs' }, syns.map((x, i) => h('button', { class: i === (S.synI || 0) ? 'on' : '', onclick: () => { S.synI = i; render(); } }, x.name || `${t('synTitle')} ${i + 1}`))) : null;
+  const name = (S.p.name || 'projet') + ' - ' + (isSyn ? t('synTitle') + (sy && sy.name ? ' - ' + sy.name : '') : (r.name || 'rack'));
+  // device sheets (app 1.50.198+): tap a device on the synoptic
+  const D = isSyn && sy && sy.devs && Array.isArray(sy.vb) ? sy.devs : null;
+  const k = D ? cv.width / sy.vb[2] : 1;
+  const toPx = (d) => ({ x: (d.x - sy.vb[0]) * k, y: (d.y - sy.vb[1]) * k, w: d.w * k, h: d.h * k });
+  let cur = null;
+  const onTap = D ? (ix, iy) => {
+    const hit = D.list.find((d) => { const r = toPx(d); return ix >= r.x && ix <= r.x + r.w && iy >= r.y && iy <= r.y + r.h; });
+    cur = hit || null; devSheet(main, cur, D.labels, () => { cur = null; });
+  } : null;
+  zoomView(main, cv, { tabs, side: isSyn && sy && sy.lists ? synListsPanel(sy.lists, name) : null, key, download: can('download') ? () => saveCanvas(cv, name, true) : null, onTap, mark: D ? () => (cur ? toPx(cur) : null) : null, detail: svgDetail(svg, cv.width) });
+  if (D) main.querySelector('.stagebox').append(h('div', { class: 'dev-tip' }, t('devTip')));
+}
+/** Sheet of the tapped device (bottom sheet on a phone, floating card on a tablet / computer). */
+function devSheet(main, d, lb, onClose) {
+  const box = main.querySelector('.stagebox'); if (!box) return;
+  const old = box.querySelector('.dev-sheet'); if (old) old.remove();
+  if (!d) return;
+  const row = (k, v) => (v ? h('div', { class: 'ds-row' }, h('span', {}, k), h('b', {}, v)) : null);
+  const el = h('div', { class: 'dev-sheet' },
+    h('div', { class: 'ds-head' }, h('div', {}, h('small', {}, [d.brand, d.cat].filter(Boolean).join(' · ')), h('h3', {}, `${d.tag} · ${d.model}`)),
+      h('button', { class: 'ic', 'aria-label': '×', onclick: () => { el.remove(); onClose(); } }, '×')),
+    row(lb.sn, d.sn), row(lb.rack, d.rack),
+    d.notes ? h('div', { class: 'ds-notes' }, h('span', {}, lb.notes), h('p', {}, d.notes)) : null,
+    h('div', { class: 'ds-sub' }, `${lb.links} · ${d.links.length}`),
+    d.links.length ? h('div', { class: 'ds-links' }, d.links.map((x) => h('div', { class: 'ds-l' }, h('i', { style: `background:${x.color}` }), h('span', { class: 'ds-p' }, x.port), h('span', { class: 'ds-d' }, x.dir), h('span', { class: 'ds-o' }, x.other),
+      h('small', {}, [x.ref, x.kind, x.len != null ? x.len + ' m' : ''].filter(Boolean).join(' · '))))) : h('div', { class: 'ds-none' }, lb.none));
+  box.append(el);
+}
+/** Side panel of the synoptic (app 1.50.197+): cable list with totals per type, equipment list — CSV download when allowed. */
+function synListsPanel(L, name) {
+  const tabsDef = [['cables', L.labels.cables, L.cables], ['bom', L.labels.bom, L.bom]].filter(([, , d]) => d && d.rows.length);
+  if (!tabsDef.length) return null;
+  if (!tabsDef.some(([k]) => k === S.synList)) S.synList = tabsDef[0][0];
+  const box = h('div', { class: 'side sl-side' });
+  const table = (d, dot) => h('div', { class: 'sl-wrap' }, h('table', { class: 'sl-t' }, h('thead', {}, h('tr', {}, dot ? h('th') : null, d.head.map((x) => h('th', {}, x)))),
+    h('tbody', {}, d.rows.map((r, i) => h('tr', {}, dot ? h('td', {}, h('i', { class: 'sl-dot', style: `background:${(d.colors || [])[i] || '#888'}` })) : null, r.map((x) => h('td', {}, x)))))));
+  const csv = (d) => '\ufeff' + [d.head, ...d.rows].map((r) => r.map((v) => (/[;"\r\n]/.test(v) ? '"' + String(v).replace(/"/g, '""') + '"' : v)).join(';')).join('\r\n') + '\r\n';
+  const fill = () => {
+    box.innerHTML = '';
+    box.append(tabsDef.length > 1 ? h('div', { class: 'seg sl-tabs' }, tabsDef.map(([k, lb, d]) => h('button', { class: S.synList === k ? 'on' : '', onclick: () => { S.synList = k; fill(); } }, `${lb} · ${d.rows.length}`))) : h('h3', {}, tabsDef[0][1]));
+    const d = S.synList === 'bom' ? L.bom : L.cables;
+    box.append(table(d, S.synList !== 'bom'));
+    if (S.synList !== 'bom' && L.totals && L.totals.rows.length) box.append(h('h3', {}, L.labels.totals), table(L.totals, true));
+    if (can('download')) box.append(h('button', { class: 'btn primary block dl', onclick: () => {
+      const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv(d)], { type: 'text/csv;charset=utf-8' })); a.download = `${name} - ${S.synList === 'bom' ? L.labels.bom : L.labels.cables}.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    } }, 'CSV (Excel)'));
+  };
+  fill();
+  return box;
 }
 function renderOutputView(main) {
   const p = S.p, o = S.output;
   zoomView(main, renderOutput(p, o), { side: outputPanel(p, o), key: 'out|' + o.id, download: can('download') ? () => downloadOutput(p, o) : null });
 }
 /** Zoomable plan: pan / pinch / double tap / wheel, full screen, fit, download. src = full image, off screen (≤ 12 Mpx). */
-function zoomView(main, src, { tabs = null, side, key, download }) {
+function zoomView(main, src, { tabs = null, side, key, download, onTap = null, mark = null, detail = null }) {
   main.className = 'plan-mode';
   const box = h('div', { class: 'stagebox' });
   // what is shown: a canvas the size of the view, redrawn at each move (iOS cannot composite a huge scaled canvas)
@@ -442,6 +567,9 @@ function zoomView(main, src, { tabs = null, side, key, download }) {
     ctx.setTransform(dpr * view.s, 0, 0, dpr * view.s, dpr * view.x, dpr * view.y);
     ctx.imageSmoothingEnabled = view.s * dpr < 1.5; ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(src, 0, 0);
+    if (hd && view.s * dpr > 1.05) { ctx.imageSmoothingEnabled = true; ctx.drawImage(hd.c, hd.x, hd.y, hd.w, hd.h); }   // 0.9.30: sharp part on screen (kept while moving, redone when it stops)
+    const mk = mark && mark();
+    if (mk) { ctx.lineWidth = 3 / view.s; ctx.strokeStyle = '#3AA0FF'; ctx.setLineDash([8 / view.s, 5 / view.s]); ctx.strokeRect(mk.x - 6, mk.y - 6, mk.w + 12, mk.h + 12); ctx.setLineDash([]); }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.strokeStyle = 'rgba(255,255,255,.10)'; ctx.lineWidth = 1;
     ctx.strokeRect(view.x - 0.5, view.y - 0.5, src.width * view.s + 1, src.height * view.s + 1);
@@ -453,7 +581,20 @@ function zoomView(main, src, { tabs = null, side, key, download }) {
     view.x = Math.min(bw - mx, Math.max(mx - w, view.x));
     view.y = Math.min(bh - my, Math.max(my - hh, view.y));
   };
-  const apply = () => { clamp(); if (!raf) raf = requestAnimationFrame(draw); };
+  // 0.9.30: when the drawing is magnified (more screen pixels than canvas pixels), the visible part is rendered again sharp
+  let hd = null, hdT = 0;
+  const wantHd = () => {
+    clearTimeout(hdT); if (!detail) return;
+    hdT = setTimeout(async () => {
+      const dpr = Math.min(3, window.devicePixelRatio || 1); if (view.s * dpr <= 1.05) { hd = null; return; }
+      const x0 = Math.max(0, -view.x / view.s), y0 = Math.max(0, -view.y / view.s), x1 = Math.min(src.width, (W() - view.x) / view.s), y1 = Math.min(src.height, (H() - view.y) / view.s);
+      if (x1 <= x0 || y1 <= y0) return;
+      let pw = Math.round((x1 - x0) * view.s * dpr), ph = Math.round((y1 - y0) * view.s * dpr); const cap = Math.min(1, Math.sqrt(8e6 / (pw * ph))); pw = Math.max(1, Math.round(pw * cap)); ph = Math.max(1, Math.round(ph * cap));
+      const s0 = view.s, r = await detail(x0, y0, x1 - x0, y1 - y0, pw, ph);
+      if (r && Math.abs(view.s - s0) < 1e-9) { hd = { ...r, s: s0 }; if (!raf) raf = requestAnimationFrame(draw); }
+    }, 180);
+  };
+  const apply = () => { clamp(); if (!raf) raf = requestAnimationFrame(draw); wantHd(); };
   const topOf = () => (document.body.classList.contains('fs') || !tabs ? 16 : 64);
   const fitScale = () => { const top = topOf(); return Math.min((W() - 32) / src.width, (H() - top - 16) / src.height); };
   const fit = () => {
@@ -467,9 +608,10 @@ function zoomView(main, src, { tabs = null, side, key, download }) {
   };
   // touch / mouse: one finger pans, two fingers pinch, double tap zooms in / back to fit, wheel zooms
   const pos = (e) => { const r = box.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
-  const pts = new Map(); let last = null, lastTap = 0;
+  const pts = new Map(); let last = null, lastTap = 0, down = null, tapT = 0;
   box.addEventListener('pointerdown', (e) => {
-    if (e.target.closest('button, .seg')) return;
+    if (e.target.closest('button, .seg, .dev-sheet')) return;
+    clearTimeout(tapT); down = pts.size ? null : { t: Date.now(), p: pos(e) };
     try { box.setPointerCapture(e.pointerId); } catch (_) { /* old Safari */ }
     const pt = pos(e); pts.set(e.pointerId, pt); last = null;
     if (pts.size === 1) {
@@ -488,7 +630,14 @@ function zoomView(main, src, { tabs = null, side, key, download }) {
     }
     last = { ...cur, n: a.length };
   });
-  const up = (e) => { pts.delete(e.pointerId); last = null; };
+  const up = (e) => {
+    const was = pts.has(e.pointerId); pts.delete(e.pointerId); last = null;
+    // a single short tap (not a pan, not a double tap): what is under the finger, in image pixels
+    if (was && onTap && down && !pts.size && e.type === 'pointerup') {
+      const pt = pos(e), d = down; down = null;
+      if (Date.now() - d.t < 350 && Math.hypot(pt[0] - d.p[0], pt[1] - d.p[1]) < 8) tapT = setTimeout(() => { onTap((pt[0] - view.x) / view.s, (pt[1] - view.y) / view.s); apply(); }, 280);
+    }
+  };
   box.addEventListener('pointerup', up); box.addEventListener('pointercancel', up);
   box.addEventListener('wheel', (e) => { e.preventDefault(); const pt = pos(e); zoomAt(Math.exp(-e.deltaY * 0.0015), pt[0], pt[1]); }, { passive: false });
   ['gesturestart', 'gesturechange'].forEach((ev) => box.addEventListener(ev, (e) => e.preventDefault()));   // Safari: no page zoom
@@ -523,10 +672,265 @@ const ICON_SHRINK = '<svg viewBox="0 0 24 24"><path d="M9 4v5H4M15 4v5h5M9 20v-5
 const ST = { stage: null, canvas: null, loading: null, synced: null, seq: null, R: null };
 const hooks = {
   getProject: () => S.p, renderer: null, getSelection: () => new Set(), select: () => {}, edit: () => {}, commit: () => {},
-  getVideo: () => null, getNdiFrame: () => null, ndiKeep: () => {}, onCamera: () => {}, contextMenu: () => {},
+  getNdiFrame: () => null, ndiKeep: () => {}, onCamera: () => {}, contextMenu: () => {},
   getProjSel: () => null, getPersonSel: () => null, selectProjector: () => {}, selectPerson: () => {}, onProjection: () => {},
-  onModelLoaded: () => {}, onModelError: () => {}
+  onModelLoaded: () => {}, onModelError: () => {},
+  // contents played on the screens (v1.50.157): 'med:<id>' as the composition input, like the app's test media
+  getVideo: (id, key) => ((key || '').startsWith('med:') ? ((MDA.els.get(key.slice(4)) || {}).el || null) : null),
+  liveGen: (key) => ((key || '').startsWith('med:') ? ((MDA.els.get(key.slice(4)) || {}).gen || 0) : 0),
+  renderMode: () => (mdPlaying() ? 'busy' : 'full')
 };
+
+// ------------------------------------------------------------------ contents played on the screens (v1.50.159)
+// A content = several media played together, each screen showing a zone of one of them (feed mapping made in the app;
+// locked here). Sources: the layout in p._contents; the files decrypted by the HTML loader (__P2P_MEDIA) or by the Viewer
+// (p._mediaUrls), or inline (link: base64). 1.50.157 presentations (one composition-sized file each) still play.
+// Creator mode (_present.creator): the recipient replaces each media by a file of their own, or makes a new content on the
+// same template — the files stay on the device, the mapping cannot be changed.
+const MDA = { list: [], cur: -1, els: new Map(), p: null, err: null, local: new Map(), box: null, clock: new MediaClock(), playing: true };
+/** Every media of the content on one clock (v1.50.161): same frame everywhere, looping together. */
+function mdSync() { const items = [...MDA.els.values()].filter((e) => e.el && e.kind === 'video').map((e) => ({ ctl: e.player || e.el, fps: e.fps })); if (!items.length) return; MDA.clock.play(MDA.playing); syncMedia(MDA.clock, items); }
+setInterval(mdSync, 100);
+const mdVideos = () => [...MDA.els.values()].filter((e) => e.el && e.kind === 'video');
+const ctl = (e) => e.player || e.el;
+const mdPlaying = () => MDA.playing && mdVideos().length > 0;
+const mdCreator = () => !!(S.p && S.p._present && S.p._present.creator);
+function mediaList(p) {
+  if (MDA.p === p) return MDA.list;
+  for (const c of MDA.list) for (const L of c.layers) if (L.own && L.url) URL.revokeObjectURL(L.url);
+  mediaStop(); MDA.p = p; MDA.cur = -1; MDA.local = new Map();
+  const urls = new Map(((p._mediaUrls || (Array.isArray(globalThis.__P2P_MEDIA) && PRESENT ? globalThis.__P2P_MEDIA : null)) || []).map((m) => [m.id, m]));
+  const blobOf = (d, mime) => { try { return URL.createObjectURL(new Blob([SHR.unb64u(d)], { type: mime })); } catch (_) { return null; } };
+  if (Array.isArray(p._contents) && p._contents.length) {
+    MDA.list = p._contents.map((c) => ({ id: c.id, name: c.name, note: c.note, map: c.map || {},
+      layers: c.layers.map((L) => { const u = urls.get(L.id); return { id: L.id, name: L.name, w: L.w, h: L.h, kind: L.kind, tpl: L.tpl || null, tplName: L.tplName || '', url: u ? u.url : L.data ? blobOf(L.data, L.mime) : null, own: !u && !!L.data }; }) }));
+  } else {   // 1.50.157: one file per content, placed like the app's test media (composition / one screen)
+    const old = urls.size ? [...urls.values()] : (p._media || []).map((m) => ({ ...m, url: blobOf(m.data, m.mime), own: true }));
+    MDA.list = old.filter((m) => m.url).map((m) => ({ id: m.id, name: m.name, note: m.note, map: null, legacy: true, layers: [{ id: m.id, name: m.name, w: 0, h: 0, kind: m.kind, url: m.url, own: !!m.own }] }));
+  }
+  return MDA.list;
+}
+function mediaStop() {
+  for (const e of MDA.els.values()) if (e.el && e.kind === 'video') { try { if (e.player) e.player.destroy(); else { e.el.pause(); e.el.removeAttribute('src'); e.el.load(); e.el.remove(); } } catch (_) { /* gone */ } }
+  MDA.els = new Map();
+  if (MDA.p && MDA.p.stage) MDA.p.stage.video = {};
+}
+function vhost() { let d = document.getElementById('p2p-vhost'); if (!d) { d = document.createElement('div'); d.id = 'p2p-vhost'; d.style.cssText = 'position:fixed;left:0;bottom:0;width:2px;height:2px;overflow:hidden;opacity:0.01;pointer-events:none;z-index:-1'; document.body.append(d); } return d; }
+const kindOf = (f) => (/^video\//.test(f.type) || /\.(mp4|m4v|mov|webm|mkv)$/i.test(f.name) ? 'video' : 'image');
+function loadEl(url, kind) {
+  const el = kind === 'video' ? Object.assign(document.createElement('video'), { muted: true, loop: true, playsInline: true, preload: 'auto', src: url }) : Object.assign(new Image(), { src: url });
+  if (kind === 'video') { el.setAttribute('playsinline', ''); el.disableRemotePlayback = true; vhost().append(el); }   // in the page: not throttled
+  return new Promise((res, rej) => { if (kind === 'video') { el.onloadeddata = () => res(el); el.onerror = () => rej(new Error('video')); } else { el.onload = () => res(el); el.onerror = () => rej(new Error('image')); } });
+}
+/** Legacy content (no mapping): composition-sized → every screen on its place; screen-sized → that screen; else stretched on the composition. */
+function legacyMap(p, L) {
+  const map = {}, c = p.composition, ct = { map };
+  M.autoMapLayer(p, ct, L);
+  if (!Object.keys(map).length) for (const s of p.surfaces) if (s.visible !== false && !s.noComp) { const z = M.compZoneOf(s), kx = L.w / c.w, ky = L.h / c.h; map[s.id] = { layer: L.id, x: z.x * kx, y: z.y * ky, w: z.w * kx, h: z.h * ky, rot: z.rot, flip: z.flip }; }
+  return map;
+}
+async function mediaSelect(i) {
+  const p = S.p, ct = MDA.list[i];
+  mediaStop(); MDA.cur = ct ? i : -1; MDA.err = null;
+  const tok = MDA.tok = (MDA.tok || 0) + 1;            // a newer call wins (several selects in a row)
+  if (ct) {
+    const errs = [];
+    await Promise.all(ct.layers.map(async (L) => {
+      const loc = MDA.local.get(L.id), url = loc ? loc.url : L.url;
+      if (!url && !(loc && loc.mjpeg)) return;
+      try {
+        if (loc && loc.mjpeg) {           // Pixel2Pixel creator window: Motion-JPEG proxy (no H.264 encoder on that computer)
+          const { MjpegPlayer } = await import('./js/mjpeg.js');
+          const e = { kind: 'video', w: loc.mjpeg.srcW, h: loc.mjpeg.srcH, gen: 0 };
+          e.player = new MjpegPlayer(loc.mjpeg.buf, { fps: loc.mjpeg.fps, w: loc.mjpeg.w, h: loc.mjpeg.h, onFrame: () => { e.gen++; } });
+          await e.player.ready(); e.el = e.player.canvas;
+          if (MDA.tok !== tok) { e.player.destroy(); return; }
+          if (!L.w) { L.w = e.w; L.h = e.h; }
+          MDA.els.set(L.id, e); return;
+        }
+        const el = await loadEl(url, loc ? loc.kind : L.kind);
+        if (MDA.tok !== tok) { if (el.pause) { el.pause(); el.remove(); } return; }
+        const w = (loc && loc.srcW) || el.videoWidth || el.naturalWidth, hh = (loc && loc.srcH) || el.videoHeight || el.naturalHeight;
+        if (!L.w) { L.w = w; L.h = hh; }
+        MDA.els.set(L.id, { el, kind: loc ? loc.kind : L.kind, w, h: hh });
+      } catch (_) { errs.push(loc ? loc.name : L.name); }
+    }));
+    if (MDA.tok !== tok) return;
+    if (ct.legacy && !ct.map) ct.map = legacyMap(p, ct.layers[0]);
+    MDA.clock.reset(); MDA.playing = true;
+    for (const e of mdVideos()) { ctl(e).loop = false; ctl(e).currentTime = 0; }
+    mdSync();
+    p.stage.video = { contents: [{ id: ct.id, layers: ct.layers.map((L) => ({ id: L.id, w: L.w, h: L.h })), map: ct.map }], content: ct.id };   // same mapping engine as the app
+    if (errs.length) MDA.err = t('mdErr') + ' — ' + errs.join(', ');
+  }
+  if (ST.R) ST.R.invalidate && ST.R.invalidate();
+  if (ST.stage) { ST.stage.poke(); ST.stage.sync(); }
+  mediaUi();
+}
+function mdTime() { return MDA.clock.time(); }
+function mdDuration() { return Math.max(0, ...mdVideos().map((e) => ctl(e).duration || 0).filter(Number.isFinite)); }
+function mdPlay(on) { MDA.playing = on; MDA.clock.play(on); mdSync(); if (ST.stage) ST.stage.poke(); }
+function mdSeek(x) { MDA.clock.seek(x); for (const e of mdVideos()) { const d = ctl(e).duration || 0; if (d) ctl(e).currentTime = Math.min(x, d - 0.04); } mdSync(); if (ST.stage) ST.stage.poke(); }
+/** Creator mode: one media of the content replaced by a local file (session only, never sent anywhere). */
+async function mdReplaceNative(ct, L) {   // inside Pixel2Pixel (creator window): any codec, through the app's proxies
+  const C = window.p2pCreator, f = await C.pick(); if (!f) return;
+  MDA.prog = { id: L.id, p: null }; MDA.err = null; mediaUi();
+  try {
+    let src = f.path, loc = { name: f.name, kind: f.kind };
+    if (f.kind === 'video') {
+      const pr = await C.probe(f.path);
+      if (pr && pr.ok && !pr.playable) {
+        const px = await C.proxy({ id: 'cr' + Date.now(), file: f.path, maxW: L.w || pr.w }, (q) => { MDA.prog = { id: L.id, p: q }; mediaUi(); });
+        if (!px || !px.ok) throw new Error((px && px.err) || 'proxy');
+        src = px.path; loc.srcW = px.srcW; loc.srcH = px.srcH;
+        if (px.kind === 'mjpeg') loc.mjpeg = { buf: await C.read(src), fps: px.fps, w: px.w, h: px.h, srcW: px.srcW, srcH: px.srcH };
+      }
+    }
+    if (!loc.mjpeg) { const buf = await C.read(src); loc.url = URL.createObjectURL(new Blob([buf], { type: f.kind === 'video' ? 'video/mp4' : '' })); }
+    const prev = MDA.local.get(L.id); if (prev && prev.url) URL.revokeObjectURL(prev.url);
+    MDA.local.set(L.id, loc);
+  } catch (e) { MDA.err = t('mdErr') + ' — ' + f.name + ' (' + (e.message || e) + ')'; }
+  MDA.prog = null;
+  mediaSelect(MDA.list.indexOf(ct));
+}
+function mdReplace(ct, L) {
+  if (window.p2pCreator) { mdReplaceNative(ct, L); return; }
+  const inp = h('input', { type: 'file', accept: 'video/mp4,video/webm,video/quicktime,image/*' });
+  inp.addEventListener('change', () => {
+    const f = inp.files && inp.files[0]; if (!f) return;
+    const prev = MDA.local.get(L.id); if (prev) URL.revokeObjectURL(prev.url);
+    MDA.local.set(L.id, { url: URL.createObjectURL(f), name: f.name, kind: kindOf(f) });
+    mediaSelect(MDA.list.indexOf(ct));
+  });
+  inp.click();
+}
+function mdRestore(ct, L) { const prev = MDA.local.get(L.id); if (prev) URL.revokeObjectURL(prev.url); MDA.local.delete(L.id); mediaSelect(MDA.list.indexOf(ct)); }
+function mdNewFromTemplate(ct) {
+  const n = MDA.list.filter((c) => c.custom).length + 1;
+  const nc = { id: 'mine' + Date.now(), name: t('mdMine', { n }), note: '', custom: true, map: {}, layers: [] };
+  for (const L of ct.layers) { const id = L.id + '_m' + n; nc.layers.push({ id, name: L.name, w: L.w, h: L.h, kind: L.kind, tpl: L.tpl || null, tplName: L.tplName || '', url: null }); }
+  const ren = new Map(ct.layers.map((L, k) => [L.id, nc.layers[k].id]));
+  for (const [sid, m] of Object.entries(ct.map || {})) nc.map[sid] = { ...m, layer: ren.get(m.layer) };
+  MDA.list.push(nc);
+  for (const L of nc.layers) mdChartSet(nc, L);   // starts on the alignment charts: the zones show where each file goes
+  mediaSelect(MDA.list.length - 1);
+}
+/**
+ * Alignment chart of a media (v1.50.169): at the media's size, every screen's zone drawn (colour, name, size, an arrow to
+ * the top of the screen), a 10 % grid and the media's frame — played as that media, it shows how the file will land.
+ */
+const CHART_COLORS = ['#4F8BFF', '#F2994A', '#27AE60', '#EB5757', '#BB6BD9', '#2D9CDB', '#F2C94C', '#6FCF97', '#FF7EB6', '#9B51E0'];
+function chartCanvas(ct, L) {
+  const p = S.p, W = L.w || 1920, H = L.h || 1080, k = Math.min(1, 4096 / W, 4096 / H);
+  const c = document.createElement('canvas'); c.width = Math.round(W * k); c.height = Math.round(H * k);
+  const g = c.getContext('2d'); g.scale(k, k);
+  g.fillStyle = '#15181d'; g.fillRect(0, 0, W, H);
+  g.strokeStyle = 'rgba(255,255,255,.12)'; g.lineWidth = Math.max(1, W / 1500);
+  for (let i = 1; i < 10; i++) { g.beginPath(); g.moveTo(W * i / 10, 0); g.lineTo(W * i / 10, H); g.moveTo(0, H * i / 10); g.lineTo(W, H * i / 10); g.stroke(); }
+  const fs = Math.max(18, Math.min(W, H) / 18);
+  p.surfaces.forEach((s, i) => {
+    const m = (ct.map || {})[s.id]; if (!m || m.layer !== L.id) return;
+    const col = CHART_COLORS[i % CHART_COLORS.length];
+    g.fillStyle = col + '55'; g.fillRect(m.x, m.y, m.w, m.h);
+    g.strokeStyle = col; g.lineWidth = Math.max(3, fs / 6); g.strokeRect(m.x, m.y, m.w, m.h);
+    // the screen's top, as seen on the screen (zone turned / mirrored)
+    g.save(); g.translate(m.x + m.w / 2, m.y + m.h / 2); g.rotate((m.rot || 0) * Math.PI / 180); if (m.flip) g.scale(-1, 1);
+    const sw = ((m.rot || 0) / 90) % 2 === 1, zw = sw ? m.h : m.w, zh = sw ? m.w : m.h, f = Math.min(fs, zw / 8, zh / 5);
+    g.fillStyle = '#fff'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.font = `700 ${f}px Geist, Helvetica, Arial, sans-serif`; g.fillText(s.name, 0, -f * 0.2);
+    g.font = `500 ${f * 0.55}px Geist, Helvetica, Arial, sans-serif`; g.fillText(`${Math.round(m.w)} × ${Math.round(m.h)} px`, 0, f * 0.75);
+    g.beginPath(); g.moveTo(0, -zh / 2 + f * 0.3); g.lineTo(-f * 0.45, -zh / 2 + f * 1.0); g.lineTo(f * 0.45, -zh / 2 + f * 1.0); g.closePath(); g.fill();   // ▲ top of the screen
+    g.restore();
+  });
+  g.strokeStyle = '#d23845'; g.lineWidth = Math.max(4, W / 600); g.strokeRect(0, 0, W, H);
+  g.fillStyle = 'rgba(255,255,255,.75)'; g.font = `600 ${fs * 0.6}px Geist, Helvetica, Arial, sans-serif`; g.textAlign = 'left'; g.textBaseline = 'top';
+  g.fillText(`${L.name} · ${W} × ${H} px`, fs * 0.4, fs * 0.3);
+  return c;
+}
+function mdChartSet(ct, L) {
+  const prev = MDA.local.get(L.id); if (prev && prev.url) URL.revokeObjectURL(prev.url);
+  const c = chartCanvas(ct, L);
+  const url = c.toDataURL('image/png');
+  MDA.local.set(L.id, { url, name: t('mdChart'), kind: 'image', chart: true });
+}
+function mdChart(ct, L) { mdChartSet(ct, L); mediaSelect(MDA.list.indexOf(ct)); }
+/**
+ * Layout of a media (v1.50.171): the media's picture — its Content Layout as exported (L.tpl) or the drawn chart — with every
+ * screen's zone and a table of coordinates (media pixels, origin top left): the creators know where each screen sits.
+ */
+function mdLayoutView(ct, L) {
+  const p = S.p, W = L.w || 1920, H = L.h || 1080;
+  const zones = p.surfaces.map((s, i) => ({ s, i, m: (ct.map || {})[s.id] })).filter((z) => z.m && z.m.layer === L.id && !z.m.off);
+  const NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg');
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`); svg.setAttribute('class', 'clvsvg'); svg.setAttribute('preserveAspectRatio', 'none');
+  const rects = zones.map((z) => { const r = document.createElementNS(NS, 'rect'); for (const [k, v] of Object.entries({ x: z.m.x, y: z.m.y, width: z.m.w, height: z.m.h })) r.setAttribute(k, v); r.style.setProperty('--c', CHART_COLORS[z.i % CHART_COLORS.length]); svg.append(r); return r; });
+  const img = h('img', { class: 'clvimg', alt: '', src: L.tpl || chartCanvas(ct, L).toDataURL('image/png') });
+  const rows = [];
+  const hi = (k) => { rects.forEach((r, j) => r.classList.toggle('on', j === k)); rows.forEach((r, j) => r.classList.toggle('on', j === k)); };
+  const n = (x) => String(Math.round(x));
+  const tb = h('table', { class: 'clvtab' },
+    h('thead', {}, h('tr', {}, ['clvScreen', 'X', 'Y', 'clvSize', 'clvRot', 'clvFlip', 'clvScale'].map((k) => h('th', {}, k.length > 1 ? t(k) : k)))),
+    h('tbody', {}, zones.map((z, k) => {
+      const sw = ((z.m.rot || 0) / 90) % 2 === 1, sc = (sw ? z.m.h : z.m.w) / (z.s.w || 1);
+      const tr = h('tr', { onmouseenter: () => hi(k), onclick: () => hi(k) },
+        h('td', {}, h('i', { class: 'clvdot', style: `background:${CHART_COLORS[z.i % CHART_COLORS.length]}` }), z.s.name, h('small', {}, ` ${z.s.w} × ${z.s.h} px`)),
+        h('td', {}, n(z.m.x)), h('td', {}, n(z.m.y)), h('td', {}, `${n(z.m.w)} × ${n(z.m.h)}`), h('td', {}, `${n(z.m.rot || 0)}°`), h('td', {}, z.m.flip ? t('clvYes') : '—'), h('td', {}, `${Math.round(sc * 1000) / 10} %`));
+      rows.push(tr); return tr;
+    })));
+  const close = () => { ov.remove(); document.removeEventListener('keydown', esc); };
+  const esc = (e) => { if (e.key === 'Escape') close(); };
+  const ov = h('div', { class: 'modal-ov', onclick: (e) => { if (e.target === ov) close(); } },
+    h('div', { class: 'modal clv' },
+      h('div', { class: 'clvhead' }, h('div', {}, h('h3', {}, L.tpl ? t('mdChartCl', { n: L.tplName || L.name }) : L.name), h('div', { class: 'note' }, `${L.name} · ${W} × ${H} px · ${t('clvNote')}`)),
+        h('button', { class: 'btn mdpp', onclick: close }, '✕')),
+      h('div', { class: 'clvfig', style: `aspect-ratio:${W} / ${H}` }, img, svg),
+      zones.length ? h('div', { style: 'overflow-x:auto' }, tb) : h('div', { class: 'note' }, t('clvNone'))));
+  document.addEventListener('keydown', esc);
+  document.body.append(ov);
+}
+const fmtT = (x) => { x = Math.max(0, x || 0); const m = Math.floor(x / 60), s2 = x - m * 60; return `${m}:${s2 < 10 ? '0' : ''}${s2.toFixed(1)}`; };
+/** « Contents » panel of the 3D view. */
+function mediaPanel() {
+  if (!MDA.list.length && !mdCreator()) return null;
+  const box = h('div', { class: 'mdpanel' });
+  MDA.box = box; mediaUi(true);
+  return box;
+}
+function mediaUi(force = false) {
+  const box = MDA.box; if (!box || (!force && !box.isConnected)) return;
+  box.innerHTML = '';
+  const item = (i, code, name, note) => h('button', { class: 'mditem' + (MDA.cur === i ? ' on' : ''), onclick: () => mediaSelect(i) },
+    h('span', { class: 'mdcode' }, code), h('span', { class: 'mdtxt' }, h('b', {}, name), note ? h('small', {}, note) : null));
+  // minimised (v1.50.173): only the header (current content) and the play bar — the 3D stays free
+  if (MDA.min === undefined) { try { MDA.min = localStorage.getItem('p2pv.mdmin') === '1'; } catch (_) { MDA.min = false; } }
+  const toggle = () => { MDA.min = !MDA.min; try { localStorage.setItem('p2pv.mdmin', MDA.min ? '1' : '0'); } catch (_) { /* private mode */ } mediaUi(); };
+  box.classList.toggle('min', !!MDA.min);
+  const curName = MDA.cur >= 0 && MDA.list[MDA.cur] ? MDA.list[MDA.cur].name : t('mdNone');
+  box.append(h('button', { class: 'mdhead', title: MDA.min ? t('mdMax') : t('mdMin'), onclick: toggle },
+    h('span', {}, t('mdTitle')), MDA.min ? h('span', { class: 'mdcurname' }, curName) : null,
+    h('span', { class: 'mdcount' }, `${Math.max(0, MDA.cur + 1)} / ${MDA.list.length}`),
+    h('span', { class: 'mdchev', 'aria-hidden': 'true' }, MDA.min ? '▴' : '▾')));
+  if (MDA.min) { if (mdVideos().length) box.append(makeTransport({ time: mdTime, duration: mdDuration, playing: () => mdPlaying(), play: mdPlay, seek: mdSeek })); return; }
+  box.append(h('div', { class: 'mdlist' }, item(-1, '—', t('mdNone'), ''), MDA.list.map((c, i) => item(i, c.custom ? '★' : String(i + 1).padStart(2, '0'), c.name, c.note))));
+  if (MDA.err) box.append(h('div', { class: 'mderr' }, MDA.err));
+  const ct = MDA.list[MDA.cur];
+  if (ct && mdCreator() && ct.custom) {         // media replaceable: the recipient's own content, one file per media (+ its alignment chart)
+    const rows = h('div', { class: 'mdlayers' });
+    for (const L of ct.layers) {
+      const loc = MDA.local.get(L.id), e = MDA.els.get(L.id);
+      const ar = e && L.w && Math.abs(e.w / e.h - L.w / L.h) > 0.01;
+      rows.append(h('div', { class: 'mdlayer' },
+        h('span', { class: 'mdtxt' }, h('b', {}, L.name), h('small', {}, t('mdExpected', { w: L.w || '?', h: L.h || '?' }) + (MDA.prog && MDA.prog.id === L.id ? ' · ' + t('mdProxy', { p: MDA.prog.p == null ? '…' : Math.round(MDA.prog.p * 100) }) : loc ? ' · ' + loc.name + (e ? ` (${e.w}×${e.h})` : '') : !L.url ? ' · ' + t('mdEmpty') : '')),
+          ar ? h('small', { class: 'mdwarn' }, t('mdRatio')) : null),
+        h('button', { class: 'btn mdpp' + (loc && loc.chart ? ' on' : ''), title: t('mdChartH'), onclick: () => mdChart(ct, L) }, t('mdChart')),
+        h('button', { class: 'btn mdpp', title: t('clvH'), onclick: () => mdLayoutView(ct, L) }, t('clvBtn')),
+        h('button', { class: 'btn mdpp', onclick: () => mdReplace(ct, L) }, loc && !loc.chart ? t('mdReplace') : t('mdChoose'))));
+    }
+    box.append(h('div', { class: 'mdsub' }, t('mdCreator')), rows);
+  }
+  if (mdCreator() && MDA.list.some((c) => !c.custom)) box.append(h('button', { class: 'btn mdpp mdnew', onclick: () => mdNewFromTemplate(MDA.list.find((c) => !c.custom)) }, '+ ' + t('mdNew')));
+  if (mdVideos().length) box.append(makeTransport({ time: mdTime, duration: mdDuration, playing: () => mdPlaying(), play: mdPlay, seek: mdSeek }));
+}
 /** Screens never placed in 3D get the desktop app's automatic layout (from the composition). */
 function ensurePlaced(p) {
   const un = p.surfaces.filter((s) => !s.stage || !s.stage.placed);
@@ -542,6 +946,8 @@ async function getStage() {
   if (!ST.loading) ST.loading = import('./js/stage3d.js').then((mod) => {
     ST.canvas = h('canvas', { class: 'c3d' });
     ST.R = new Renderer(() => {});
+    ST.R.liveProvider = (key) => { if (!key.startsWith('med:')) return null; const e = MDA.els.get(key.slice(4)); if (!e) return null; const ct = MDA.list[MDA.cur], L = ct && ct.layers.find((x) => x.id === key.slice(4)); return { img: e.el, w: (L && L.w) || e.w, h: (L && L.h) || e.h }; };
+    ST.R.liveStamp = () => (MDA.els.size ? (mdVideos().length ? 'v' + Math.round(mdTime() * 30) : 'i' + MDA.cur + '.' + [...MDA.local.keys()].length) : '');
     hooks.renderer = ST.R;
     ST.stage = new mod.Stage3D(ST.canvas, hooks);
     ST.stage.setTool('none');
@@ -552,13 +958,14 @@ async function getStage() {
 function renderStage(main) {
   const p = S.p;
   main.className = 'plan-mode';
-  const box = h('div', { class: 'stagebox s3d' }, h('div', { class: 'loading3d' }, t('loading3d')));
+  const box = h('div', { class: 'stagebox s3d' }, bootBox(t('loading3d')));
   main.append(h('div', { class: 'plan one' }, box));
   getStage().then((stage) => {
     if (!S.view3d || !box.isConnected) return;
     box.innerHTML = '';
     box.append(ST.canvas);
     if (ST.synced !== p) { ensurePlaced(p); ST.R.syncLogos(p.logos || []); ST.synced = p; ST.stage.framedOnce = false; }
+    mediaList(p);
     stage.setPresentation(true);
     stage.activate();
     stage.sync();
@@ -570,7 +977,7 @@ function renderStage(main) {
     const seqBtn = cues.length && M.motionObjects(p).length ? h('button', { class: 'btn seq', onclick: () => (ST.seq ? stopSeq() : playSeq(seqBtn)) }, '▶ ' + t('playSeq')) : null;
     const fsBtn = h('button', { class: 'ic', title: t('full'), onclick: () => { const on = !document.body.classList.contains('fs'); document.body.classList.toggle('fs', on); fsBtn.innerHTML = on ? ICON_SHRINK : ICON_EXPAND; } });
     fsBtn.innerHTML = document.body.classList.contains('fs') ? ICON_SHRINK : ICON_EXPAND;
-    box.append(views, h('div', { class: 'zoombtns' }, fsBtn), seqBtn ? h('div', { class: 'seqbar' }, seqBtn) : null);
+    box.append(...[views, h('div', { class: 'zoombtns' }, fsBtn), seqBtn ? h('div', { class: 'seqbar' }, seqBtn) : null, mediaPanel()].filter(Boolean));
   }).catch((e) => { console.warn(e); box.innerHTML = ''; box.append(h('div', { class: 'loading3d err' }, t('err3d') + ' — ' + (e.message || e))); });
 }
 /** Motor cue list played as in the desktop app: each cue from the reached position, motor speeds respected, S-curve. */
@@ -596,6 +1003,17 @@ async function playSeq(btn) {
 }
 
 function sidePanel(p, s) {
+  if (s.kind === 'proj') {                                    // projection screen: size, projectors, screen — no cabinets
+    const m = M.surfaceMeters(p, s), pjs = (p.projectors || []).filter((x) => x.surf === s.id);
+    return h('div', { class: 'side' }, h('h3', {}, s.name), h('div', { class: 'note' }, s.group || t('projScreen')),
+      h('div', { class: 'kv' },
+        h('span', {}, t('size')), h('span', {}, `${s.w} × ${s.h} px`),
+        h('span', {}, t('phys')), h('span', {}, `${fmt(m.w, 2)} × ${fmt(m.h, 2)} m`),
+        h('span', {}, t('projectorsL')), h('span', {}, pjs.length ? pjs.map((x) => x.name).join(', ') : '—'),
+        s.gain && s.gain !== 1 ? [h('span', {}, t('gain')), h('span', {}, fmt(s.gain, 2))] : null,
+        [h('span', {}, t('projMode')), h('span', {}, s.rearProj ? t('rearProj') : t('frontProj'))]),
+      can('download') && planTabs(s).length ? h('button', { class: 'btn primary block dl', onclick: () => downloadSurface(p, s, 'pattern') }, `${t('download')} · ${t('pattern')}`) : null);
+  }
   const st = M.surfaceStats(p, s), ti = M.tileInfo(s), pn = s.panel;
   const side = h('div', { class: 'side' },
     h('h3', {}, s.name),
@@ -650,9 +1068,9 @@ function circuitsTable(p, s) {
 // ------------------------------------------------------------------ wiring
 $('#btnBack').addEventListener('click', () => history.back());
 document.querySelectorAll('#lang button').forEach((b) => b.addEventListener('click', () => { lang = b.dataset.l; try { localStorage.setItem('p2pv.lang', lang); } catch (_) { /* private mode */ } render(); }));
-window.addEventListener('popstate', () => { document.body.classList.remove('fs'); try { if (document.fullscreenElement) document.exitFullscreen(); } catch (_) { /* none */ } if (S.screen) S.screen = null; else if (S.output) S.output = null; else if (S.view3d) S.view3d = false; else if (S.extra) S.extra = null; else if (S.p && !PRESENT) { S.p = null; S.rec = null; } render(); });
+window.addEventListener('popstate', () => { document.body.classList.remove('fs'); try { if (document.fullscreenElement) document.exitFullscreen(); } catch (_) { /* none */ } if (S.tool) S.tool = null; else if (S.screen) S.screen = null; else if (S.output) S.output = null; else if (S.view3d) S.view3d = false; else if (S.extra) S.extra = null; else if (S.p && !PRESENT) { S.p = null; S.rec = null; } render(); });
 if (!PRESENT && 'serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
-window.__p2pv = { S, openText, render };
+window.__p2pv = { S, openText, render, openTool };
 if (PRESENT) {
   document.body.classList.add('present');
   const txt = EMBED.textContent.trim();
@@ -660,6 +1078,9 @@ if (PRESENT) {
   document.title = (nm ? nm + ' — ' : '') + 'Pixel2Pixel';
   openText(txt, nm || 'presentation', false);
 } else render();
+// v0.9.23: shared database (cabinets, projectors, processors) — cached copy at once, then the sheet when online
+if (!PRESENT) { DBS.loadCached(); DBS.sync(false).then((r) => { if (r && r.ok && r.changed) { if (S.tool) render(); toast((lang === 'fr' ? 'Base de données à jour : ' : 'Database up to date: ') + r.counts.panels + (lang === 'fr' ? ' dalles, ' : ' cabinets, ') + r.counts.models + (lang === 'fr' ? ' projecteurs' : ' projectors')); } }).catch(() => {}); }
+window.__p2pv.DBS = DBS;
 // opened from a live share link (#s=<id>.<key>&g=<server>): fetch, then forget the key from the address bar
 { const sh = SHR.parseShareHash(location.hash); if (sh) { try { history.replaceState(null, '', location.pathname + location.search); } catch (_) { /* sandboxed frame */ } openShareLink(sh); } }
-window.__p2pv.SHR = SHR; window.__p2pv.checkShare = checkShare; window.__p2pv.openShareLink = openShareLink;
+window.__p2pv.MDA = MDA; window.__p2pv.ST = ST; window.__p2pv.mediaSelect = mediaSelect; window.__p2pv.mdNewFromTemplate = mdNewFromTemplate; window.__p2pv.mdLayoutView = mdLayoutView; window.__p2pv.SHR = SHR; window.__p2pv.checkShare = checkShare; window.__p2pv.openShareLink = openShareLink;
