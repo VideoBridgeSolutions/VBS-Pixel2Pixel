@@ -466,3 +466,13 @@ body.fs .synnav { top: calc(10px + var(--safe-t)); }
 .side-rs:hover::after { opacity: 1; background: var(--accent); }
 .sl-hint { margin: 6px 0 4px; font-size: 12px; }
 @media (max-width: 860px) and (min-height: 501px) { .side-rs { display: none; } }
+/* 0.9.37: device photo, specs, connections that go to their cable */
+.ds-pic { margin: 2px 0 10px; border-radius: 10px; background: radial-gradient(circle at 50% 40%, #232833, #14171C); display: grid; place-items: center; padding: 10px; }
+.ds-pic img { max-width: 100%; max-height: 170px; object-fit: contain; display: block; }
+.ds-row a { color: var(--accent-text); }
+button.ds-l { width: 100%; border: 0; border-bottom: 1px solid rgba(255,255,255,.05); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; border-radius: 6px; }
+button.ds-l:hover, button.ds-l.on { background: var(--accent-soft); }
+.ds-l .ds-o { min-width: 0; }
+button.ds-l { font-size: 12.5px; padding-left: 2px; padding-right: 2px; }
+.synnav ~ .dev-sheet, .stagebox:has(.synnav) .dev-sheet { top: 66px; max-height: calc(100% - 82px); }
+@media (max-width: 640px) { .stagebox:has(.synnav) .dev-sheet { top: auto; max-height: 60%; } }

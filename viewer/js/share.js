@@ -181,6 +181,9 @@ export function shareLink(share, viewerUrl = DEFAULT_VIEWER_URL, server = '') {
   const srv = String(server || '');
   const g = (srv.match(/script\.google\.com\/macros\/s\/([A-Za-z0-9_-]{20,})\/exec/) || [])[1];
   const tail = g ? '&g=' + g : (srv && srv !== DEFAULT_SHARE_SERVER ? '&u=' + b64u(enc.encode(srv)) : '');
+  // v1.50.359: a server that makes link previews (Cloudflare) — the link opens its /v/<id> page (title and description seen in
+  // WhatsApp, iMessage…), which goes on to the Viewer; the key stays after the #, never sent to the server
+  if (share.card && !g && /^https:\/\//.test(srv || DEFAULT_SHARE_SERVER)) return `${String(srv || DEFAULT_SHARE_SERVER).replace(/[?#].*$/, '').replace(/\/+$/, '')}/v/${share.id}#${share.key}${tail}`;
   return `${String(viewerUrl || DEFAULT_VIEWER_URL).replace(/#.*$/, '')}#s=${share.id}.${share.key}${tail}`;
 }
 /** Share servers a link may point to (an arbitrary URL in a link must not make the Viewer talk to any host). */

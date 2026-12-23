@@ -11,7 +11,7 @@ import { bootHtml, BOOT_CSS } from './js/bootanim.js';
 import { renderCalc, renderPix, toolsLabels } from './tools.js';
 import * as DBS from './dbsync.js';
 
-const VERSION = '0.9.36';
+const VERSION = '0.9.37';
 const $ = (s, el = document) => el.querySelector(s);
 const h = (tag, attrs = {}, ...kids) => {
   const el = document.createElement(tag);
@@ -51,8 +51,8 @@ const DICT = {
 };
 let lang = (() => { try { return localStorage.getItem('p2pv.lang') || (navigator.language || 'fr').slice(0, 2); } catch (_) { return 'fr'; } })();
 if (!DICT[lang]) lang = 'en';
-Object.assign(DICT.fr, { sideW: 'Glisser pour élargir le panneau', rowHint: 'Touche une ligne pour voir le câble sur le dessin', pubN: 'Publication n° {n}', animL: 'Câbles animés', animN: '{n} câbles orientés', animOld: 'lien publié avant Pixel2Pixel 1.50.355 : republie-le', animNone: 'aucun câble orienté (ou « Flux » coupé dans l\'app)', animReduce: 'coupé : « Réduire les animations » est activé sur cet appareil', all: 'Tout', more: 'Plus', lists: 'Listes', search: 'Rechercher', searchPh: 'Appareil, câble, port…', srDevs: 'Appareils', srCables: 'Câbles', srOther: 'Autres synoptiques', srNone: 'Aucun résultat', synList: 'Synoptiques', cablesN: '{n} câbles', prevSyn: 'Synoptique précédent', nextSyn: 'Synoptique suivant', revL: 'Révision', devTip: 'Touche un appareil pour voir sa fiche', synTitle: 'Synoptique', synText: 'Schéma de câblage des appareils, zoomable', racksTitle: 'Racks', racksText: '{n} rack(s) · faces avant et arrière', htmlFile: 'ce fichier est une page web, pas un projet. Ouvre le .p2pmap, le .p2pview ou la présentation .html exportée par Pixel2Pixel.', oldFile: 'format inconnu : ouvre un .p2pmap, un .p2pview ou une présentation .html de Pixel2Pixel.' });
-Object.assign(DICT.en, { sideW: 'Drag to widen the panel', rowHint: 'Tap a row to see the cable on the drawing', pubN: 'Publication #{n}', animL: 'Animated cables', animN: '{n} directed cables', animOld: 'link published before Pixel2Pixel 1.50.355: publish it again', animNone: 'no directed cable (or « Flow » off in the app)', animReduce: 'off: « Reduce motion » is on on this device', all: 'All', more: 'More', lists: 'Lists', search: 'Search', searchPh: 'Device, cable, port…', srDevs: 'Devices', srCables: 'Cables', srOther: 'Other synoptics', srNone: 'No result', synList: 'Synoptics', cablesN: '{n} cables', prevSyn: 'Previous synoptic', nextSyn: 'Next synoptic', revL: 'Revision', devTip: 'Tap a device to see its sheet', synTitle: 'Synoptic', synText: 'Device cabling diagram, zoomable', racksTitle: 'Racks', racksText: '{n} rack(s) · front and rear', htmlFile: 'this file is a web page, not a project. Open the .p2pmap, .p2pview or the presentation .html exported by Pixel2Pixel.', oldFile: 'unknown format: open a Pixel2Pixel .p2pmap, .p2pview or presentation .html.' });
+Object.assign(DICT.fr, { specs: 'Caractéristiques', linkGo: 'Voir ce câble sur le dessin', sideW: 'Glisser pour élargir le panneau', rowHint: 'Touche une ligne pour voir le câble sur le dessin', pubN: 'Publication n° {n}', animL: 'Câbles animés', animN: '{n} câbles orientés', animOld: 'lien publié avant Pixel2Pixel 1.50.355 : republie-le', animNone: 'aucun câble orienté (ou « Flux » coupé dans l\'app)', animReduce: 'coupé : « Réduire les animations » est activé sur cet appareil', all: 'Tout', more: 'Plus', lists: 'Listes', search: 'Rechercher', searchPh: 'Appareil, câble, port…', srDevs: 'Appareils', srCables: 'Câbles', srOther: 'Autres synoptiques', srNone: 'Aucun résultat', synList: 'Synoptiques', cablesN: '{n} câbles', prevSyn: 'Synoptique précédent', nextSyn: 'Synoptique suivant', revL: 'Révision', devTip: 'Touche un appareil pour voir sa fiche', synTitle: 'Synoptique', synText: 'Schéma de câblage des appareils, zoomable', racksTitle: 'Racks', racksText: '{n} rack(s) · faces avant et arrière', htmlFile: 'ce fichier est une page web, pas un projet. Ouvre le .p2pmap, le .p2pview ou la présentation .html exportée par Pixel2Pixel.', oldFile: 'format inconnu : ouvre un .p2pmap, un .p2pview ou une présentation .html de Pixel2Pixel.' });
+Object.assign(DICT.en, { specs: 'Specifications', linkGo: 'See this cable on the drawing', sideW: 'Drag to widen the panel', rowHint: 'Tap a row to see the cable on the drawing', pubN: 'Publication #{n}', animL: 'Animated cables', animN: '{n} directed cables', animOld: 'link published before Pixel2Pixel 1.50.355: publish it again', animNone: 'no directed cable (or « Flow » off in the app)', animReduce: 'off: « Reduce motion » is on on this device', all: 'All', more: 'More', lists: 'Lists', search: 'Search', searchPh: 'Device, cable, port…', srDevs: 'Devices', srCables: 'Cables', srOther: 'Other synoptics', srNone: 'No result', synList: 'Synoptics', cablesN: '{n} cables', prevSyn: 'Previous synoptic', nextSyn: 'Next synoptic', revL: 'Revision', devTip: 'Tap a device to see its sheet', synTitle: 'Synoptic', synText: 'Device cabling diagram, zoomable', racksTitle: 'Racks', racksText: '{n} rack(s) · front and rear', htmlFile: 'this file is a web page, not a project. Open the .p2pmap, .p2pview or the presentation .html exported by Pixel2Pixel.', oldFile: 'unknown format: open a Pixel2Pixel .p2pmap, .p2pview or presentation .html.' });
 const t = (k, v = null) => { const x = (DICT[lang] && DICT[lang][k]) || DICT.en[k] || k; return v ? x.replace(/\{(\w+)\}/g, (m, n) => (n in v ? String(v[n]) : m)) : x; };
 const fmt = (n, d = 0) => (Number(n) || 0).toLocaleString(lang === 'fr' ? 'fr-FR' : 'en-GB', { maximumFractionDigits: d, minimumFractionDigits: d });
 const tileRef = (tl) => (tl ? `C${tl.c + 1}·R${tl.r + 1}` : '—');
@@ -502,7 +502,7 @@ async function renderViews(main) {
   let cur = null;
   const onTap = D ? (ix, iy) => {
     const hit = D.list.find((d) => { const r = toPx(d); return ix >= r.x && ix <= r.x + r.w && iy >= r.y && iy <= r.y + r.h; });
-    cur = hit || null; devSheet(main, cur, D.labels, () => { cur = null; });
+    cur = hit || null; devSheet(main, cur, D.labels, () => { cur = null; }, goCable);
   } : null;
   // app 1.50.355: cable animation (output → input), as in the app — the paths come with the published synoptic
   const reduceM = !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
@@ -529,16 +529,18 @@ async function renderViews(main) {
   let api = null;
   const pathBox = (d) => { const n = String(d).match(/-?\d+(?:\.\d+)?(?:e-?\d+)?/gi); if (!n || n.length < 2) return null; let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (let q = 0; q + 1 < n.length; q += 2) { const x = +n[q], y = +n[q + 1]; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; } return { x: (x0 - sy.vb[0]) * k, y: (y0 - sy.vb[1]) * k, w: (x1 - x0) * k, h: (y1 - y0) * k }; };
   let hiPath = null;
-  const goRow = (kind, i) => {
+  const goRow = (kind, i, uid = null) => {
     if (!api || kind !== 'cables') return;
-    const u = sy.lists && sy.lists.cables && sy.lists.cables.uids && sy.lists.cables.uids[i], f = u && ALL.find((x) => x.u === u);
+    const u = uid || (sy.lists && sy.lists.cables && sy.lists.cables.uids && sy.lists.cables.uids[i]), f = u && ALL.find((x) => x.u === u);
+    if (uid && i < 0) i = sy.lists && sy.lists.cables && sy.lists.cables.uids ? sy.lists.cables.uids.indexOf(uid) : -1;
     if (f) {                                                           // 0.9.36: the cable itself, lit up, with both devices around it
       hiPath = { f, t: performance.now() };
       const rs = [pathBox(f.d), D ? rectOf(cableDevs(sy.lists, i)) : null].filter(Boolean);
       if (rs.length) { let x0 = Math.min(...rs.map((r) => r.x)), y0 = Math.min(...rs.map((r) => r.y)), x1 = Math.max(...rs.map((r) => r.x + r.w)), y1 = Math.max(...rs.map((r) => r.y + r.h)); const m = 160 * k; if (x1 - x0 < m) { x0 -= (m - x1 + x0) / 2; x1 = x0 + m; } if (y1 - y0 < m) { y0 -= (m - y1 + y0) / 2; y1 = y0 + m; } api.focus({ x: x0, y: y0, w: x1 - x0, h: y1 - y0 }, true); return; }
     }
-    if (D) api.focus(rectOf(cableDevs(sy.lists, i)));
+    if (D && i >= 0) api.focus(rectOf(cableDevs(sy.lists, i)));
   };
+  const goCable = (u) => goRow('cables', -1, u);
   // synoptic picker: ‹ name · indice · n / N ▾ › and the search button
   let nav = null;
   if (isSyn) {
@@ -549,12 +551,12 @@ async function renderViews(main) {
       h('span', { class: 'nm' }, (sy && sy.name) || t('synTitle')), sy && sy.rev ? h('span', { class: 'rev-tag' }, sy.rev) : null, n > 1 ? h('span', { class: 'ct' }, `${i0 + 1} / ${n}`) : null);
     if (n > 1) { const ar = h('i', { class: 'dd' }); ar.innerHTML = '<svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>'; pick.append(ar); }
     nav = { bar: h('div', { class: 'synnav' }, n > 1 ? ib(t('prevSyn'), CH_L, () => go(i0 - 1), 'ghost') : null, pick, n > 1 ? ib(t('nextSyn'), CH_R, () => go(i0 + 1), 'ghost') : null,
-      ib(t('search'), LOUPE, () => synSearch(main, syns, i0, (j, kind, idx) => { if (j !== i0) { S.synI = j; S.pendingGo = { kind, idx }; render(); } else if (kind === 'dev') { api && api.focus(rectOf([D && D.list[idx]])); cur = D && D.list[idx]; if (cur) devSheet(main, cur, D.labels, () => { cur = null; }); } else goRow('cables', idx); }))) };
+      ib(t('search'), LOUPE, () => synSearch(main, syns, i0, (j, kind, idx) => { if (j !== i0) { S.synI = j; S.pendingGo = { kind, idx }; render(); } else if (kind === 'dev') { api && api.focus(rectOf([D && D.list[idx]])); cur = D && D.list[idx]; if (cur) devSheet(main, cur, D.labels, () => { cur = null; }, goCable); } else goRow('cables', idx); }))) };
   }
   if (tabs) setTimeout(() => { const on = tabs.querySelector('button.on'); if (on && tabs.scrollWidth > tabs.clientWidth) tabs.scrollLeft = on.offsetLeft - (tabs.clientWidth - on.offsetWidth) / 2; }, 0);
   const nDir = ALL.filter((f) => !f.nd).length, animInfo = isSyn ? (!Array.isArray(sy && sy.flows) ? { why: 'animOld' } : !nDir ? { why: 'animNone' } : reduceM ? { why: 'animReduce' } : { n: nDir }) : null;
   api = zoomView(main, cv, { anim, animLoop: !!anim0, tabs, nav, animInfo, side: isSyn && sy && sy.lists ? synListsPanel(sy.lists, name, D ? goRow : null) : null, key, download: can('download') ? () => saveCanvas(cv, name, true) : null, onTap, mark: D ? () => (cur ? toPx(cur) : null) : null, detail: svgDetail(svg, cv.width) });
-  if (S.pendingGo && api) { const g = S.pendingGo; S.pendingGo = null; setTimeout(() => { if (g.kind === 'dev' && D && D.list[g.idx]) { api.focus(rectOf([D.list[g.idx]])); cur = D.list[g.idx]; devSheet(main, cur, D.labels, () => { cur = null; }); } else if (g.kind === 'cables') goRow('cables', g.idx); }, 60); }
+  if (S.pendingGo && api) { const g = S.pendingGo; S.pendingGo = null; setTimeout(() => { if (g.kind === 'dev' && D && D.list[g.idx]) { api.focus(rectOf([D.list[g.idx]])); cur = D.list[g.idx]; devSheet(main, cur, D.labels, () => { cur = null; }, goCable); } else if (g.kind === 'cables') goRow('cables', g.idx); }, 60); }
   if (D) { const tip = h('div', { class: 'dev-tip' }, t('devTip')); main.querySelector('.stagebox').append(tip); setTimeout(() => tip.classList.add('gone'), 4000); }   // 0.9.33: the hint fades away
   { const sd = main.querySelector('.side'); if (sd) sd.append(h('p', { class: 'note vver' }, `Viewer v${VERSION}`)); }
   // app 1.50.354: revision of the synoptic (indice, date, purpose)
@@ -600,19 +602,27 @@ function synSearch(main, syns, cur, onPick) {
   box.append(el); setTimeout(() => inp.focus(), 30);
 }
 /** Sheet of the tapped device (bottom sheet on a phone, floating card on a tablet / computer). */
-function devSheet(main, d, lb, onClose) {
+function devSheet(main, d, lb, onClose, onLink = null) {
   const box = main.querySelector('.stagebox'); if (!box) return;
   const old = box.querySelector('.dev-sheet'); if (old) old.remove();
   if (!d) return;
   const row = (k, v) => (v ? h('div', { class: 'ds-row' }, h('span', {}, k), h('b', {}, v)) : null);
+  const specs = Array.isArray(d.specs) ? d.specs.filter((x) => x && x[1]) : [];
   const el = h('div', { class: 'dev-sheet' },
     h('div', { class: 'ds-head' }, h('div', {}, h('small', {}, [d.brand, d.cat].filter(Boolean).join(' · ')), h('h3', {}, `${d.tag} · ${d.model}`)),
       h('button', { class: 'ic', 'aria-label': '×', onclick: () => { el.remove(); onClose(); } }, '×')),
+    d.pic ? h('div', { class: 'ds-pic' }, h('img', { src: d.pic, alt: d.model || '', loading: 'lazy' })) : null,   // 0.9.37: photo of the device
     row(lb.sn, d.sn), row(lb.rack, d.rack),
+    specs.length ? h('div', { class: 'ds-sub' }, lb.specs || t('specs')) : null,
+    ...specs.map(([k, v]) => (/^https?:\/\//.test(v) ? h('div', { class: 'ds-row' }, h('span', {}, k), h('a', { href: v, target: '_blank', rel: 'noopener' }, new URL(v).hostname)) : row(k, v))),
     d.notes ? h('div', { class: 'ds-notes' }, h('span', {}, lb.notes), h('p', {}, d.notes)) : null,
     h('div', { class: 'ds-sub' }, `${lb.links} · ${d.links.length}`),
-    d.links.length ? h('div', { class: 'ds-links' }, d.links.map((x) => h('div', { class: 'ds-l' }, h('i', { style: `background:${x.color}` }), h('span', { class: 'ds-p' }, x.port), h('span', { class: 'ds-d' }, x.dir), h('span', { class: 'ds-o' }, x.other),
-      h('small', {}, [x.ref, x.kind, x.len != null ? x.len + ' m' : ''].filter(Boolean).join(' · '))))) : h('div', { class: 'ds-none' }, lb.none));
+    d.links.length ? h('div', { class: 'ds-links' }, d.links.map((x) => {
+      const go = onLink && x.u ? () => { el.querySelectorAll('.ds-l.on').forEach((q) => q.classList.remove('on')); ln.classList.add('on'); onLink(x.u); } : null;
+      const ln = h(go ? 'button' : 'div', { class: 'ds-l' + (go ? ' go' : ''), onclick: go, title: go ? t('linkGo') : null }, h('i', { style: `background:${x.color}` }), h('span', { class: 'ds-p' }, x.port), h('span', { class: 'ds-d' }, x.dir), h('span', { class: 'ds-o' }, x.other),
+        h('small', {}, [x.ref, x.kind, x.len != null ? x.len + ' m' : ''].filter(Boolean).join(' · ')));
+      return ln;
+    })) : h('div', { class: 'ds-none' }, lb.none));
   box.append(el);
 }
 /** Side panel of the synoptic (app 1.50.197+): cable list with totals per type, equipment list — CSV download when allowed. */
