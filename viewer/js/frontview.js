@@ -161,7 +161,7 @@ function cartG(p, O, ctx, { W, y, h, vals: V2, CART, TH, TS, LY }) {
 export function cartoucheSvg(p, O, ctx, W) {
   const t = ctx.t, LY = (O && O.layout) || {}, TH = themeOf(LY), CART = cartOf(LY, t), TS = Math.max(0.7, Math.min(1.5, +TH.scale || 1));
   const h = Math.max(12, Math.min(60, +CART.h || 25)), FONT = FONT_STACKS[TH.font] || FONT_STACKS.sans;
-  const vals = { ...tagValues(scopeProject(p, O.scope), O, { t, appVersion: ctx.appVersion, company: ctx.company, companyContact: LY.contact }), planche: ctx.sheet || '', page: '\u0001', pages: '\u0002' };
+  const vals = { ...tagValues(scopeProject(p, O.scope), O, { t, appVersion: ctx.appVersion, company: ctx.company, companyContact: LY.contact }), planche: ctx.sheet || '', ...(ctx.indice ? { indice: ctx.indice } : {}), page: '\u0001', pages: '\u0002' };
   // {page} / {pages}: filled by Chromium in the PDF footer (classes pageNumber / totalPages), "n" / "N" in the preview
   const pn = ctx.preview ? ['n', 'N'] : ['<tspan class="pageNumber"></tspan>', '<tspan class="totalPages"></tspan>'];
   const g = cartG(p, O, ctx, { W, y: 0.2, h, vals, CART, TH, TS, LY }).replace(/\u0001/g, pn[0]).replace(/\u0002/g, pn[1]);

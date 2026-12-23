@@ -11,7 +11,7 @@ import { bootHtml, BOOT_CSS } from './js/bootanim.js';
 import { renderCalc, renderPix, toolsLabels } from './tools.js';
 import * as DBS from './dbsync.js';
 
-const VERSION = '0.9.30';
+const VERSION = '0.9.32';
 const $ = (s, el = document) => el.querySelector(s);
 const h = (tag, attrs = {}, ...kids) => {
   const el = document.createElement(tag);
@@ -51,8 +51,8 @@ const DICT = {
 };
 let lang = (() => { try { return localStorage.getItem('p2pv.lang') || (navigator.language || 'fr').slice(0, 2); } catch (_) { return 'fr'; } })();
 if (!DICT[lang]) lang = 'en';
-Object.assign(DICT.fr, { devTip: 'Touche un appareil pour voir sa fiche', synTitle: 'Synoptique', synText: 'Schéma de câblage des appareils, zoomable', racksTitle: 'Racks', racksText: '{n} rack(s) · faces avant et arrière', htmlFile: 'ce fichier est une page web, pas un projet. Ouvre le .p2pmap, le .p2pview ou la présentation .html exportée par Pixel2Pixel.', oldFile: 'format inconnu : ouvre un .p2pmap, un .p2pview ou une présentation .html de Pixel2Pixel.' });
-Object.assign(DICT.en, { devTip: 'Tap a device to see its sheet', synTitle: 'Synoptic', synText: 'Device cabling diagram, zoomable', racksTitle: 'Racks', racksText: '{n} rack(s) · front and rear', htmlFile: 'this file is a web page, not a project. Open the .p2pmap, .p2pview or the presentation .html exported by Pixel2Pixel.', oldFile: 'unknown format: open a Pixel2Pixel .p2pmap, .p2pview or presentation .html.' });
+Object.assign(DICT.fr, { revL: 'Révision', devTip: 'Touche un appareil pour voir sa fiche', synTitle: 'Synoptique', synText: 'Schéma de câblage des appareils, zoomable', racksTitle: 'Racks', racksText: '{n} rack(s) · faces avant et arrière', htmlFile: 'ce fichier est une page web, pas un projet. Ouvre le .p2pmap, le .p2pview ou la présentation .html exportée par Pixel2Pixel.', oldFile: 'format inconnu : ouvre un .p2pmap, un .p2pview ou une présentation .html de Pixel2Pixel.' });
+Object.assign(DICT.en, { revL: 'Revision', devTip: 'Tap a device to see its sheet', synTitle: 'Synoptic', synText: 'Device cabling diagram, zoomable', racksTitle: 'Racks', racksText: '{n} rack(s) · front and rear', htmlFile: 'this file is a web page, not a project. Open the .p2pmap, .p2pview or the presentation .html exported by Pixel2Pixel.', oldFile: 'unknown format: open a Pixel2Pixel .p2pmap, .p2pview or presentation .html.' });
 const t = (k, v = null) => { const x = (DICT[lang] && DICT[lang][k]) || DICT.en[k] || k; return v ? x.replace(/\{(\w+)\}/g, (m, n) => (n in v ? String(v[n]) : m)) : x; };
 const fmt = (n, d = 0) => (Number(n) || 0).toLocaleString(lang === 'fr' ? 'fr-FR' : 'en-GB', { maximumFractionDigits: d, minimumFractionDigits: d });
 const tileRef = (tl) => (tl ? `C${tl.c + 1}·R${tl.r + 1}` : '—');
@@ -492,7 +492,7 @@ async function renderViews(main) {
   if (!main.isConnected || !S.extra) return;
   wait.remove();
   const tabs = !isSyn && racks.length > 1 ? h('div', { class: 'seg ptabs' }, racks.map((x, i) => h('button', { class: i === S.rackI ? 'on' : '', onclick: () => { S.rackI = i; render(); } }, x.name || `Rack ${i + 1}`)))
-    : isSyn && syns.length > 1 ? h('div', { class: 'seg ptabs' }, syns.map((x, i) => h('button', { class: i === (S.synI || 0) ? 'on' : '', onclick: () => { S.synI = i; render(); } }, x.name || `${t('synTitle')} ${i + 1}`))) : null;
+    : isSyn && syns.length > 1 ? h('div', { class: 'seg ptabs' }, syns.map((x, i) => h('button', { class: i === (S.synI || 0) ? 'on' : '', onclick: () => { S.synI = i; render(); } }, x.name || `${t('synTitle')} ${i + 1}`, x.rev ? h('span', { class: 'rev-tag' }, x.rev) : null))) : null;
   const name = (S.p.name || 'projet') + ' - ' + (isSyn ? t('synTitle') + (sy && sy.name ? ' - ' + sy.name : '') : (r.name || 'rack'));
   // device sheets (app 1.50.198+): tap a device on the synoptic
   const D = isSyn && sy && sy.devs && Array.isArray(sy.vb) ? sy.devs : null;
@@ -503,8 +503,19 @@ async function renderViews(main) {
     const hit = D.list.find((d) => { const r = toPx(d); return ix >= r.x && ix <= r.x + r.w && iy >= r.y && iy <= r.y + r.h; });
     cur = hit || null; devSheet(main, cur, D.labels, () => { cur = null; });
   } : null;
-  zoomView(main, cv, { tabs, side: isSyn && sy && sy.lists ? synListsPanel(sy.lists, name) : null, key, download: can('download') ? () => saveCanvas(cv, name, true) : null, onTap, mark: D ? () => (cur ? toPx(cur) : null) : null, detail: svgDetail(svg, cv.width) });
+  // app 1.50.355: cable animation (output → input), as in the app — the paths come with the published synoptic
+  const FL = isSyn && sy && Array.isArray(sy.flows) && sy.flows.length && Array.isArray(sy.vb) && !(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches) ? sy.flows.map((f) => { try { return { p: new Path2D(f.d), c: f.c }; } catch (_) { return null; } }).filter(Boolean) : null;
+  const anim = FL && FL.length ? (ctx, s) => {
+    const kk = cv.width / sy.vb[2], off = -((performance.now() % 900) / 900) * 20;
+    ctx.save(); ctx.scale(kk, kk); ctx.translate(-sy.vb[0], -sy.vb[1]);
+    ctx.strokeStyle = 'rgba(255,255,255,.6)'; ctx.lineWidth = 1.3; ctx.lineCap = 'butt'; ctx.setLineDash([3, 7]); ctx.lineDashOffset = off;
+    for (const f of FL) ctx.stroke(f.p);
+    ctx.restore();
+  } : null;
+  zoomView(main, cv, { anim, tabs, side: isSyn && sy && sy.lists ? synListsPanel(sy.lists, name) : null, key, download: can('download') ? () => saveCanvas(cv, name, true) : null, onTap, mark: D ? () => (cur ? toPx(cur) : null) : null, detail: svgDetail(svg, cv.width) });
   if (D) main.querySelector('.stagebox').append(h('div', { class: 'dev-tip' }, t('devTip')));
+  // app 1.50.354: revision of the synoptic (indice, date, purpose)
+  if (isSyn && sy && sy.rev) { const bx = main.querySelector('.stagebox'); if (bx) bx.append(h('div', { class: 'rev-badge' }, h('b', {}, t('revL') + ' ' + sy.rev), sy.revAt ? h('span', {}, ' · ' + sy.revAt) : null)); }
 }
 /** Sheet of the tapped device (bottom sheet on a phone, floating card on a tablet / computer). */
 function devSheet(main, d, lb, onClose) {
@@ -549,7 +560,7 @@ function renderOutputView(main) {
   zoomView(main, renderOutput(p, o), { side: outputPanel(p, o), key: 'out|' + o.id, download: can('download') ? () => downloadOutput(p, o) : null });
 }
 /** Zoomable plan: pan / pinch / double tap / wheel, full screen, fit, download. src = full image, off screen (≤ 12 Mpx). */
-function zoomView(main, src, { tabs = null, side, key, download, onTap = null, mark = null, detail = null }) {
+function zoomView(main, src, { tabs = null, side, key, download, onTap = null, mark = null, detail = null, anim = null }) {
   main.className = 'plan-mode';
   const box = h('div', { class: 'stagebox' });
   // what is shown: a canvas the size of the view, redrawn at each move (iOS cannot composite a huge scaled canvas)
@@ -568,6 +579,7 @@ function zoomView(main, src, { tabs = null, side, key, download, onTap = null, m
     ctx.imageSmoothingEnabled = view.s * dpr < 1.5; ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(src, 0, 0);
     if (hd && view.s * dpr > 1.05) { ctx.imageSmoothingEnabled = true; ctx.drawImage(hd.c, hd.x, hd.y, hd.w, hd.h); }   // 0.9.30: sharp part on screen (kept while moving, redone when it stops)
+    if (anim) anim(ctx, view.s);                                       // app 1.50.355: moving dashes on the cables
     const mk = mark && mark();
     if (mk) { ctx.lineWidth = 3 / view.s; ctx.strokeStyle = '#3AA0FF'; ctx.setLineDash([8 / view.s, 5 / view.s]); ctx.strokeRect(mk.x - 6, mk.y - 6, mk.w + 12, mk.h + 12); ctx.setLineDash([]); }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -595,6 +607,7 @@ function zoomView(main, src, { tabs = null, side, key, download, onTap = null, m
     }, 180);
   };
   const apply = () => { clamp(); if (!raf) raf = requestAnimationFrame(draw); wantHd(); };
+  if (anim) { let at = 0; const loop = (ts) => { if (!box.isConnected) return; if (!raf && ts - at > 33) { at = ts; draw(); } requestAnimationFrame(loop); }; requestAnimationFrame(loop); }
   const topOf = () => (document.body.classList.contains('fs') || !tabs ? 16 : 64);
   const fitScale = () => { const top = topOf(); return Math.min((W() - 32) / src.width, (H() - top - 16) / src.height); };
   const fit = () => {
