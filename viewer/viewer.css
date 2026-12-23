@@ -454,3 +454,9 @@ body.fs .synnav { top: calc(10px + var(--safe-t)); }
   .zp-menu { left: 0; right: auto; }
 }
 @media (max-height: 500px) and (orientation: landscape) { .rev-badge { top: 62px; } }
+.zp-menu .zp-anim { height: auto; min-height: 44px; padding: 6px 10px; align-items: flex-start; }
+.zp-menu .zp-anim i { color: var(--accent-text); padding-top: 1px; }
+.zp-menu .zp-anim span { display: flex; flex-direction: column; }
+.zp-menu .zp-anim small { color: var(--t3); font-size: 11.5px; max-width: 230px; white-space: normal; }
+.zp-menu .zp-anim:disabled { opacity: .85; cursor: default; }
+.zp-menu { min-width: 250px; }
