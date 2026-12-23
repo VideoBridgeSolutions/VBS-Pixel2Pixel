@@ -11,7 +11,7 @@ import { bootHtml, BOOT_CSS } from './js/bootanim.js';
 import { renderCalc, renderPix, toolsLabels } from './tools.js';
 import * as DBS from './dbsync.js';
 
-const VERSION = '0.9.32';
+const VERSION = '0.9.34';
 const $ = (s, el = document) => el.querySelector(s);
 const h = (tag, attrs = {}, ...kids) => {
   const el = document.createElement(tag);
@@ -51,8 +51,8 @@ const DICT = {
 };
 let lang = (() => { try { return localStorage.getItem('p2pv.lang') || (navigator.language || 'fr').slice(0, 2); } catch (_) { return 'fr'; } })();
 if (!DICT[lang]) lang = 'en';
-Object.assign(DICT.fr, { revL: 'Révision', devTip: 'Touche un appareil pour voir sa fiche', synTitle: 'Synoptique', synText: 'Schéma de câblage des appareils, zoomable', racksTitle: 'Racks', racksText: '{n} rack(s) · faces avant et arrière', htmlFile: 'ce fichier est une page web, pas un projet. Ouvre le .p2pmap, le .p2pview ou la présentation .html exportée par Pixel2Pixel.', oldFile: 'format inconnu : ouvre un .p2pmap, un .p2pview ou une présentation .html de Pixel2Pixel.' });
-Object.assign(DICT.en, { revL: 'Revision', devTip: 'Tap a device to see its sheet', synTitle: 'Synoptic', synText: 'Device cabling diagram, zoomable', racksTitle: 'Racks', racksText: '{n} rack(s) · front and rear', htmlFile: 'this file is a web page, not a project. Open the .p2pmap, .p2pview or the presentation .html exported by Pixel2Pixel.', oldFile: 'unknown format: open a Pixel2Pixel .p2pmap, .p2pview or presentation .html.' });
+Object.assign(DICT.fr, { all: 'Tout', more: 'Plus', lists: 'Listes', search: 'Rechercher', searchPh: 'Appareil, câble, port…', srDevs: 'Appareils', srCables: 'Câbles', srOther: 'Autres synoptiques', srNone: 'Aucun résultat', synList: 'Synoptiques', cablesN: '{n} câbles', prevSyn: 'Synoptique précédent', nextSyn: 'Synoptique suivant', revL: 'Révision', devTip: 'Touche un appareil pour voir sa fiche', synTitle: 'Synoptique', synText: 'Schéma de câblage des appareils, zoomable', racksTitle: 'Racks', racksText: '{n} rack(s) · faces avant et arrière', htmlFile: 'ce fichier est une page web, pas un projet. Ouvre le .p2pmap, le .p2pview ou la présentation .html exportée par Pixel2Pixel.', oldFile: 'format inconnu : ouvre un .p2pmap, un .p2pview ou une présentation .html de Pixel2Pixel.' });
+Object.assign(DICT.en, { all: 'All', more: 'More', lists: 'Lists', search: 'Search', searchPh: 'Device, cable, port…', srDevs: 'Devices', srCables: 'Cables', srOther: 'Other synoptics', srNone: 'No result', synList: 'Synoptics', cablesN: '{n} cables', prevSyn: 'Previous synoptic', nextSyn: 'Next synoptic', revL: 'Revision', devTip: 'Tap a device to see its sheet', synTitle: 'Synoptic', synText: 'Device cabling diagram, zoomable', racksTitle: 'Racks', racksText: '{n} rack(s) · front and rear', htmlFile: 'this file is a web page, not a project. Open the .p2pmap, .p2pview or the presentation .html exported by Pixel2Pixel.', oldFile: 'unknown format: open a Pixel2Pixel .p2pmap, .p2pview or presentation .html.' });
 const t = (k, v = null) => { const x = (DICT[lang] && DICT[lang][k]) || DICT.en[k] || k; return v ? x.replace(/\{(\w+)\}/g, (m, n) => (n in v ? String(v[n]) : m)) : x; };
 const fmt = (n, d = 0) => (Number(n) || 0).toLocaleString(lang === 'fr' ? 'fr-FR' : 'en-GB', { maximumFractionDigits: d, minimumFractionDigits: d });
 const tileRef = (tl) => (tl ? `C${tl.c + 1}·R${tl.r + 1}` : '—');
@@ -492,7 +492,7 @@ async function renderViews(main) {
   if (!main.isConnected || !S.extra) return;
   wait.remove();
   const tabs = !isSyn && racks.length > 1 ? h('div', { class: 'seg ptabs' }, racks.map((x, i) => h('button', { class: i === S.rackI ? 'on' : '', onclick: () => { S.rackI = i; render(); } }, x.name || `Rack ${i + 1}`)))
-    : isSyn && syns.length > 1 ? h('div', { class: 'seg ptabs' }, syns.map((x, i) => h('button', { class: i === (S.synI || 0) ? 'on' : '', onclick: () => { S.synI = i; render(); } }, x.name || `${t('synTitle')} ${i + 1}`, x.rev ? h('span', { class: 'rev-tag' }, x.rev) : null))) : null;
+    : false && isSyn && syns.length > 1 ? h('div', { class: 'seg ptabs' }, syns.map((x, i) => h('button', { class: i === (S.synI || 0) ? 'on' : '', onclick: () => { S.synI = i; render(); } }, x.name || `${t('synTitle')} ${i + 1}`, x.rev ? h('span', { class: 'rev-tag' }, x.rev) : null))) : null;
   const name = (S.p.name || 'projet') + ' - ' + (isSyn ? t('synTitle') + (sy && sy.name ? ' - ' + sy.name : '') : (r.name || 'rack'));
   // device sheets (app 1.50.198+): tap a device on the synoptic
   const D = isSyn && sy && sy.devs && Array.isArray(sy.vb) ? sy.devs : null;
@@ -512,10 +512,70 @@ async function renderViews(main) {
     for (const f of FL) ctx.stroke(f.p);
     ctx.restore();
   } : null;
-  zoomView(main, cv, { anim, tabs, side: isSyn && sy && sy.lists ? synListsPanel(sy.lists, name) : null, key, download: can('download') ? () => saveCanvas(cv, name, true) : null, onTap, mark: D ? () => (cur ? toPx(cur) : null) : null, detail: svgDetail(svg, cv.width) });
-  if (D) main.querySelector('.stagebox').append(h('div', { class: 'dev-tip' }, t('devTip')));
+  // 0.9.34: « aller à » — a device, or both ends of a cable, framed on the drawing
+  const byId = new Map(D ? D.list.filter((d) => d.id).map((d) => [d.id, d]) : []);
+  const rectOf = (ds) => { const rs = ds.filter(Boolean).map(toPx); if (!rs.length) return null; const x0 = Math.min(...rs.map((r) => r.x)), y0 = Math.min(...rs.map((r) => r.y)), x1 = Math.max(...rs.map((r) => r.x + r.w)), y1 = Math.max(...rs.map((r) => r.y + r.h)); return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }; };
+  const cableDevs = (L, i) => { const e = L && L.cables && L.cables.ends && L.cables.ends[i]; if (e) return e.map((id) => byId.get(id)); const row = (L && L.cables && L.cables.rows[i]) || []; return D ? D.list.filter((d) => row.some((c) => c && (c === d.tag || String(c).startsWith(d.tag + ' ')))) : []; };
+  let api = null;
+  const goRow = (kind, i) => { if (!api || !D) return; if (kind === 'cables') { const ds = cableDevs(sy.lists, i); api.focus(rectOf(ds)); } };
+  // synoptic picker: ‹ name · indice · n / N ▾ › and the search button
+  let nav = null;
+  if (isSyn) {
+    const n = syns.length, i0 = Math.min(S.synI || 0, n - 1), go = (i) => { S.synI = (i + n) % n; S.synPick = null; render(); };
+    const ib = (lab, svgc, fn, cls = '') => { const b = h('button', { class: 'nb ' + cls, 'aria-label': lab, title: lab, onclick: fn }); b.innerHTML = svgc; return b; };
+    const CH_L = '<svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg>', CH_R = '<svg viewBox="0 0 24 24"><path d="M9 18l6-6-6-6"/></svg>', LOUPE = '<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>';
+    const pick = h('button', { class: 'nb-pick', onclick: () => synPicker(main, syns, i0, go) },
+      h('span', { class: 'nm' }, (sy && sy.name) || t('synTitle')), sy && sy.rev ? h('span', { class: 'rev-tag' }, sy.rev) : null, n > 1 ? h('span', { class: 'ct' }, `${i0 + 1} / ${n}`) : null);
+    if (n > 1) { const ar = h('i', { class: 'dd' }); ar.innerHTML = '<svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>'; pick.append(ar); }
+    nav = { bar: h('div', { class: 'synnav' }, n > 1 ? ib(t('prevSyn'), CH_L, () => go(i0 - 1), 'ghost') : null, pick, n > 1 ? ib(t('nextSyn'), CH_R, () => go(i0 + 1), 'ghost') : null,
+      ib(t('search'), LOUPE, () => synSearch(main, syns, i0, (j, kind, idx) => { if (j !== i0) { S.synI = j; S.pendingGo = { kind, idx }; render(); } else if (kind === 'dev') { api && api.focus(rectOf([D && D.list[idx]])); cur = D && D.list[idx]; if (cur) devSheet(main, cur, D.labels, () => { cur = null; }); } else goRow('cables', idx); }))) };
+  }
+  if (tabs) setTimeout(() => { const on = tabs.querySelector('button.on'); if (on && tabs.scrollWidth > tabs.clientWidth) tabs.scrollLeft = on.offsetLeft - (tabs.clientWidth - on.offsetWidth) / 2; }, 0);
+  api = zoomView(main, cv, { anim, tabs, nav, side: isSyn && sy && sy.lists ? synListsPanel(sy.lists, name, D ? goRow : null) : null, key, download: can('download') ? () => saveCanvas(cv, name, true) : null, onTap, mark: D ? () => (cur ? toPx(cur) : null) : null, detail: svgDetail(svg, cv.width) });
+  if (S.pendingGo && api) { const g = S.pendingGo; S.pendingGo = null; setTimeout(() => { if (g.kind === 'dev' && D && D.list[g.idx]) { api.focus(rectOf([D.list[g.idx]])); cur = D.list[g.idx]; devSheet(main, cur, D.labels, () => { cur = null; }); } else if (g.kind === 'cables') goRow('cables', g.idx); }, 60); }
+  if (D) { const tip = h('div', { class: 'dev-tip' }, t('devTip')); main.querySelector('.stagebox').append(tip); setTimeout(() => tip.classList.add('gone'), 4000); }   // 0.9.33: the hint fades away
+  { const sd = main.querySelector('.side'); if (sd) sd.append(h('p', { class: 'note vver' }, `Viewer v${VERSION}`)); }
   // app 1.50.354: revision of the synoptic (indice, date, purpose)
   if (isSyn && sy && sy.rev) { const bx = main.querySelector('.stagebox'); if (bx) bx.append(h('div', { class: 'rev-badge' }, h('b', {}, t('revL') + ' ' + sy.rev), sy.revAt ? h('span', {}, ' · ' + sy.revAt) : null)); }
+}
+/** 0.9.34: list of the link's synoptics (name, indice, cables) — a sheet from the bottom. */
+function synPicker(main, syns, cur, go) {
+  const box = main.querySelector('.stagebox'); if (!box || syns.length < 2) return;
+  const close = () => ov.remove();
+  const ov = h('div', { class: 'pk-ov', onclick: (e) => { if (e.target === ov) close(); } },
+    h('div', { class: 'pk' }, h('div', { class: 'pk-grab' }), h('div', { class: 'pk-hd' }, h('b', {}, t('synList')), h('small', {}, String(syns.length))),
+      h('div', { class: 'pk-list' }, syns.map((x, i) => h('button', { class: 'pk-row' + (i === cur ? ' on' : ''), onclick: () => { close(); if (i !== cur) go(i); } },
+        h('span', { class: 'pk-n' }, String(i + 1)), h('span', { class: 'pk-nm' }, x.name || `${t('synTitle')} ${i + 1}`),
+        x.rev ? h('span', { class: 'rev-tag' }, x.rev) : null,
+        h('span', { class: 'pk-c' }, x.lists && x.lists.cables ? t('cablesN', { n: x.lists.cables.rows.length }) : ''))))));
+  box.append(ov);
+}
+/** 0.9.34: search a device, a cable (C-014) or a port in every synoptic of the link; a result frames it on the drawing. */
+function synSearch(main, syns, cur, onPick) {
+  const box = main.querySelector('.stagebox'); if (!box) return;
+  const old = box.querySelector('.sr'); if (old) { old.remove(); return; }
+  const norm = (x) => String(x || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const inp = h('input', { type: 'search', placeholder: t('searchPh'), 'aria-label': t('search'), autocomplete: 'off', spellcheck: 'false' });
+  const res = h('div', { class: 'sr-res' });
+  const close = () => el.remove();
+  const item = (code, title, sub, fn) => h('button', { class: 'sr-it', onclick: () => { close(); fn(); } }, h('span', { class: 'sr-ic' }, code), h('span', { class: 'sr-tx' }, h('b', {}, title), sub ? h('small', {}, sub) : null));
+  const run = () => {
+    const q = norm(inp.value.trim()); res.innerHTML = ''; if (q.length < 2) return;
+    const here = [], cab = [], other = [];
+    syns.forEach((x, j) => {
+      const dl = (x.devs && x.devs.list) || [];
+      dl.forEach((d, i) => { if (norm([d.tag, d.model, d.brand, d.cat, ...(d.links || []).map((l) => l.port)].join(' ')).includes(q)) (j === cur ? here : other).push(item((d.tag || '').slice(0, 4), `${d.tag} · ${d.model}`, j === cur ? [d.brand, d.cat].filter(Boolean).join(' · ') : (x.name || '') + (x.rev ? ' · ' + x.rev : ''), () => onPick(j, 'dev', i))); });
+      const C = x.lists && x.lists.cables;
+      if (C) C.rows.forEach((r, i) => { if (norm(r.join(' ')).includes(q)) (j === cur ? cab : other).push(item(String(r[0] || 'C').slice(0, 4), r.slice(0, 2).join(' · '), r.slice(2).filter(Boolean).join(' · '), () => onPick(j, 'cables', i))); });
+    });
+    const grp = (lab, list) => (list.length ? [h('div', { class: 'sr-g' }, lab), ...list.slice(0, 30)] : []);
+    const all = [...grp(t('srDevs'), here), ...grp(t('srCables'), cab), ...grp(t('srOther'), other)];
+    res.append(...(all.length ? all : [h('div', { class: 'sr-none' }, t('srNone'))]));
+  };
+  inp.addEventListener('input', run);
+  inp.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
+  const el = h('div', { class: 'sr' }, h('div', { class: 'sr-bar' }, h('label', { class: 'sr-f' }, inp), h('button', { class: 'sr-x', onclick: close }, t('cancel'))), res);
+  box.append(el); setTimeout(() => inp.focus(), 30);
 }
 /** Sheet of the tapped device (bottom sheet on a phone, floating card on a tablet / computer). */
 function devSheet(main, d, lb, onClose) {
@@ -534,13 +594,13 @@ function devSheet(main, d, lb, onClose) {
   box.append(el);
 }
 /** Side panel of the synoptic (app 1.50.197+): cable list with totals per type, equipment list — CSV download when allowed. */
-function synListsPanel(L, name) {
+function synListsPanel(L, name, onRow = null) {
   const tabsDef = [['cables', L.labels.cables, L.cables], ['bom', L.labels.bom, L.bom]].filter(([, , d]) => d && d.rows.length);
   if (!tabsDef.length) return null;
   if (!tabsDef.some(([k]) => k === S.synList)) S.synList = tabsDef[0][0];
   const box = h('div', { class: 'side sl-side' });
   const table = (d, dot) => h('div', { class: 'sl-wrap' }, h('table', { class: 'sl-t' }, h('thead', {}, h('tr', {}, dot ? h('th') : null, d.head.map((x) => h('th', {}, x)))),
-    h('tbody', {}, d.rows.map((r, i) => h('tr', {}, dot ? h('td', {}, h('i', { class: 'sl-dot', style: `background:${(d.colors || [])[i] || '#888'}` })) : null, r.map((x) => h('td', {}, x)))))));
+    h('tbody', {}, d.rows.map((r, i) => h('tr', { class: onRow && dot && d === L.cables ? 'go' : '', onclick: onRow && dot && d === L.cables ? () => { onRow('cables', i); if (window.innerWidth <= 860 && !matchMedia('(max-height: 500px) and (orientation: landscape)').matches) { const pl = box.closest('.plan'); if (pl) { pl.classList.remove('sh-full', 'sh-half'); pl.classList.add('sh-peek'); S.sheetSt = 'peek'; } } } : null }, dot ? h('td', {}, h('i', { class: 'sl-dot', style: `background:${(d.colors || [])[i] || '#888'}` })) : null, r.map((x) => h('td', {}, x)))))));
   const csv = (d) => '\ufeff' + [d.head, ...d.rows].map((r) => r.map((v) => (/[;"\r\n]/.test(v) ? '"' + String(v).replace(/"/g, '""') + '"' : v)).join(';')).join('\r\n') + '\r\n';
   const fill = () => {
     box.innerHTML = '';
@@ -560,7 +620,7 @@ function renderOutputView(main) {
   zoomView(main, renderOutput(p, o), { side: outputPanel(p, o), key: 'out|' + o.id, download: can('download') ? () => downloadOutput(p, o) : null });
 }
 /** Zoomable plan: pan / pinch / double tap / wheel, full screen, fit, download. src = full image, off screen (≤ 12 Mpx). */
-function zoomView(main, src, { tabs = null, side, key, download, onTap = null, mark = null, detail = null, anim = null }) {
+function zoomView(main, src, { tabs = null, side, key, download, onTap = null, mark = null, detail = null, anim = null, nav = null }) {
   main.className = 'plan-mode';
   const box = h('div', { class: 'stagebox' });
   // what is shown: a canvas the size of the view, redrawn at each move (iOS cannot composite a huge scaled canvas)
@@ -580,6 +640,7 @@ function zoomView(main, src, { tabs = null, side, key, download, onTap = null, m
     ctx.drawImage(src, 0, 0);
     if (hd && view.s * dpr > 1.05) { ctx.imageSmoothingEnabled = true; ctx.drawImage(hd.c, hd.x, hd.y, hd.w, hd.h); }   // 0.9.30: sharp part on screen (kept while moving, redone when it stops)
     if (anim) anim(ctx, view.s);                                       // app 1.50.355: moving dashes on the cables
+    if (hiR) { const a = Math.max(0, 1 - (performance.now() - hiR.t) / 2600); if (a > 0) { ctx.lineWidth = 3 / view.s; ctx.strokeStyle = `rgba(79,139,255,${a})`; ctx.strokeRect(hiR.x - 8, hiR.y - 8, hiR.w + 16, hiR.h + 16); if (!raf) raf = requestAnimationFrame(draw); } else hiR = null; }   // 0.9.34: « aller à »
     const mk = mark && mark();
     if (mk) { ctx.lineWidth = 3 / view.s; ctx.strokeStyle = '#3AA0FF'; ctx.setLineDash([8 / view.s, 5 / view.s]); ctx.strokeRect(mk.x - 6, mk.y - 6, mk.w + 12, mk.h + 12); ctx.setLineDash([]); }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -606,13 +667,15 @@ function zoomView(main, src, { tabs = null, side, key, download, onTap = null, m
       if (r && Math.abs(view.s - s0) < 1e-9) { hd = { ...r, s: s0 }; if (!raf) raf = requestAnimationFrame(draw); }
     }, 180);
   };
+  let hiR = null;
   const apply = () => { clamp(); if (!raf) raf = requestAnimationFrame(draw); wantHd(); };
   if (anim) { let at = 0; const loop = (ts) => { if (!box.isConnected) return; if (!raf && ts - at > 33) { at = ts; draw(); } requestAnimationFrame(loop); }; requestAnimationFrame(loop); }
-  const topOf = () => (document.body.classList.contains('fs') || !tabs ? 16 : 64);
-  const fitScale = () => { const top = topOf(); return Math.min((W() - 32) / src.width, (H() - top - 16) / src.height); };
+  const topOf = () => (document.body.classList.contains('fs') || !(tabs || nav) ? 16 : 64);
+  const botOf = () => { const pl = box.parentElement; return pl && pl.classList.contains('sheet') && side ? (pl.classList.contains('sh-peek') ? 84 : side.offsetHeight + 12) : 16; };   // 0.9.34: the sheet covers the bottom
+  const fitScale = () => { const top = topOf(); return Math.min((W() - 32) / src.width, (H() - top - botOf()) / src.height); };
   const fit = () => {
     const top = topOf();
-    view.s = fitScale(); view.x = (W() - src.width * view.s) / 2; view.y = top + (H() - top - 16 - src.height * view.s) / 2;
+    view.s = fitScale(); view.x = (W() - src.width * view.s) / 2; view.y = top + (H() - top - botOf() - src.height * view.s) / 2;
     apply();
   };
   const zoomAt = (f, cx, cy) => {
@@ -663,12 +726,35 @@ function zoomView(main, src, { tabs = null, side, key, download, onTap = null, m
   };
   const fsBtn = h('button', { class: 'ic', title: t('full'), onclick: toggleFs }); fsBtn.innerHTML = document.body.classList.contains('fs') ? ICON_SHRINK : ICON_EXPAND;
   const dlBtn = download ? h('button', { class: 'ic', title: t('download'), 'aria-label': t('download'), onclick: download }) : null; if (dlBtn) dlBtn.innerHTML = ICON_DOWNLOAD;
-  box.append(...[cv, tabs].filter(Boolean), h('div', { class: 'zoombtns' },
-    dlBtn, fsBtn,
-    h('button', { class: 'ic', 'aria-label': '+', onclick: () => zoomAt(1.6, W() / 2, H() / 2) }, '+'),
-    h('button', { class: 'ic', 'aria-label': '−', onclick: () => zoomAt(1 / 1.6, W() / 2, H() / 2) }, '−'),
-    h('button', { class: 'ic', title: t('fit'), onclick: fit }, h('span', { class: 'fit' }, '⤢'))));
-  main.append(h('div', { class: 'plan' + (side ? '' : ' noside') }, box, side));
+  // 0.9.34: one translucent pill (− Tout + ⋯); download and full screen in the ⋯ menu
+  const menu = h('div', { class: 'zp-menu', hidden: true },
+    download ? h('button', { onclick: () => { menu.hidden = true; download(); } }, icoEl(ICON_DOWNLOAD), t('download')) : null,
+    h('button', { onclick: () => { menu.hidden = true; toggleFs(); } }, icoEl(ICON_EXPAND), t('full')));
+  const pill = h('div', { class: 'zpill' },
+    h('button', { 'aria-label': '−', onclick: () => zoomAt(1 / 1.6, W() / 2, H() / 2) }, '−'),
+    h('button', { class: 'zp-fit', title: t('fit'), onclick: fit }, t('all')),
+    h('button', { 'aria-label': '+', onclick: () => zoomAt(1.6, W() / 2, H() / 2) }, '+'),
+    h('span', { class: 'zp-sep' }),
+    h('button', { 'aria-label': t('more'), onclick: (e) => { e.stopPropagation(); menu.hidden = !menu.hidden; } }, '⋯'), menu);
+  document.addEventListener('pointerdown', (e) => { if (!menu.hidden && !menu.contains(e.target)) menu.hidden = true; }, { capture: true });
+  box.append(...[cv, nav ? nav.bar : null, tabs].filter(Boolean), pill);
+  // phone: the side panel is a sheet pulled up from the bottom (peek → half → full); landscape: a panel that folds away
+  let sideTgl = null;
+  if (side) {
+    const grab = h('button', { class: 'sheet-grab', 'aria-label': t('lists') }, h('span'));
+    side.prepend(grab);
+    const plan0 = () => box.parentElement;
+    const setSh = (st) => { const pl = plan0(); if (!pl) return; const atFit = Math.abs(view.s - fitScale()) < fitScale() * 0.05; pl.classList.remove('sh-peek', 'sh-half', 'sh-full'); pl.classList.add('sh-' + st); S.sheetSt = st; if (atFit) setTimeout(fit, 280); };   // the drawing stays in the visible part when it was fitted
+    grab.addEventListener('click', () => { const st = S.sheetSt || 'peek'; setSh(st === 'peek' ? 'half' : st === 'half' ? 'full' : 'peek'); });
+    let y0 = null;
+    grab.addEventListener('pointerdown', (e) => { y0 = e.clientY; });
+    grab.addEventListener('pointerup', (e) => { if (y0 == null) return; const dy = e.clientY - y0; y0 = null; if (Math.abs(dy) < 24) return; e.preventDefault(); const st = S.sheetSt || 'peek'; setSh(dy < 0 ? (st === 'peek' ? 'half' : 'full') : (st === 'full' ? 'half' : 'peek')); grab.dataset.skip = '1'; setTimeout(() => delete grab.dataset.skip, 50); });
+    grab.addEventListener('click', (e) => { if (grab.dataset.skip) e.stopImmediatePropagation(); }, true);
+    side.addEventListener('click', (e) => { if ((S.sheetSt || 'peek') === 'peek' && e.target.closest('.seg button')) setSh('half'); });
+    sideTgl = h('button', { class: 'side-tgl', 'aria-label': t('lists'), onclick: () => { const pl = plan0(); pl.classList.toggle('side-off'); sideTgl.textContent = pl.classList.contains('side-off') ? '‹' : '›'; requestAnimationFrame(() => requestAnimationFrame(fit)); } }, '›');
+    box.append(sideTgl);
+  }
+  main.append(h('div', { class: 'plan' + (side ? ' sheet sh-' + (S.sheetSt || 'peek') : ' noside') }, box, side));
   const pvKey = key;
   S.pv = S.pv || {};
   const savedPv = S.pv[pvKey];
@@ -676,7 +762,17 @@ function zoomView(main, src, { tabs = null, side, key, download, onTap = null, m
   box.addEventListener('pointerup', keep); box.addEventListener('wheel', keep); box.addEventListener('click', keep);
   requestAnimationFrame(() => { if (savedPv && savedPv.w === W() && savedPv.h === H()) { Object.assign(view, savedPv); apply(); } else fit(); view.w = W(); view.h = H(); });
   window.onresize = () => requestAnimationFrame(() => { fit(); view.w = W(); view.h = H(); });
+  // 0.9.34: « aller à » — frame a rectangle of the image (canvas pixels), highlighted a moment
+  const focus = (r) => {
+    if (!r) return;
+    const top = topOf(), bot = botOf(), aw = W() - 48, ah = H() - top - bot - 32;
+    const ns = Math.min(fitScale() * 30, Math.max(fitScale(), Math.min(aw / Math.max(r.w, 1), ah / Math.max(r.h, 1)) * 0.8));
+    view.s = ns; view.x = W() / 2 - (r.x + r.w / 2) * ns; view.y = top + 16 + ah / 2 - (r.y + r.h / 2) * ns;
+    hiR = { ...r, t: performance.now() }; apply(); keep();
+  };
+  return { focus };
 }
+const icoEl = (x) => { const i = h('i'); i.innerHTML = x; return i; };
 const ICON_EXPAND = '<svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>';
 const ICON_DOWNLOAD = '<svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M4 19h16"/></svg>';
 const ICON_SHRINK = '<svg viewBox="0 0 24 24"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></svg>';
