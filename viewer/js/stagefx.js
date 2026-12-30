@@ -177,7 +177,8 @@ export class StageFX {
 
   applyReflector(p, q) {
     const r = p.stage.render, st = p.stage, s = this.s;
-    const key = JSON.stringify([r.reflect && st.floor, q.refl]);
+    const fy = M.floorLevel(st);
+    const key = JSON.stringify([r.reflect && st.floor, q.refl, fy]);
     const floor = s.ref.getObjectByName('floor');
     if (key !== this.reflKey) {
       this.reflKey = key;
@@ -186,7 +187,7 @@ export class StageFX {
         const w = s.canvas.clientWidth || 1024, h = s.canvas.clientHeight || 768;
         const k = q.refl / Math.max(w, h);
         this.reflector = new Reflector(new THREE.PlaneGeometry(400, 400), { textureWidth: Math.round(w * k), textureHeight: Math.round(h * k), color: 0x8a8a8a, clipBias: 0.003 });
-        this.reflector.rotation.x = -Math.PI / 2; this.reflector.position.y = -0.004;
+        this.reflector.rotation.x = -Math.PI / 2; this.reflector.position.y = fy - 0.004;
         s.scene.add(this.reflector);
       }
     }
@@ -264,7 +265,8 @@ export class StageFX {
   buildCrowd(p) {
     const c = p.stage.crowd;
     const front = this.frontZ ?? 0, sb = this.screenBounds, fps = this.footprints || [];
-    const key = JSON.stringify([c, Math.round(front * 10), sb && [sb.minX, sb.maxX, sb.minZ, sb.maxZ].map((x) => Math.round(x * 10)), c.avoid ? fps.map((f) => [f.tris.length, Math.round(f.x0 * 10), Math.round(f.z0 * 10), Math.round(f.x1 * 10), Math.round(f.z1 * 10)]) : 0]);
+    const cy = M.crowdLevel(p.stage);   // v1.60.1: the crowd's own height, else the venue floor
+    const key = JSON.stringify([c, cy, Math.round(front * 10), sb && [sb.minX, sb.maxX, sb.minZ, sb.maxZ].map((x) => Math.round(x * 10)), c.avoid ? fps.map((f) => [f.tris.length, Math.round(f.x0 * 10), Math.round(f.z0 * 10), Math.round(f.x1 * 10), Math.round(f.z1 * 10)]) : 0]);
     if (key === this.crowdKey) { if (this.crowdMat) this.crowdMat.color.set(c.color); return; }
     this.crowdKey = key;
     this.crowdRoot.clear();
@@ -295,7 +297,7 @@ export class StageFX {
       if (blocked(x, z)) { rand(); rand(); rand(); rand(); rand(); continue; }
       const hgt = c.height * (0.88 + rand() * 0.22);
       const k = rand() * 100 < c.arms ? 1 : 0;
-      pos.set(x, 0, z);
+      pos.set(x, cy, z);
       q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI + (rand() - 0.5) * 0.9);   // facing the stage (−Z)
       sc.set(hgt * (0.95 + rand() * 0.1), hgt, hgt);
       m4.compose(pos, q, sc);

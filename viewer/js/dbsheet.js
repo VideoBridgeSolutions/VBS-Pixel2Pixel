@@ -70,7 +70,19 @@ SCHEMA.procs = {
     ['inputs', 'Entrées vidéo', TXT], ['maxW', 'Largeur max (px)', NUM], ['maxH', 'Hauteur max (px)', NUM]
   ]
 };
-export const TABLES = ['panels', 'models', 'lenses', 'compat', 'procs'];
+// v1.50.360: synoptic devices — the list of the published base (kept up to date by the workbook's script), editable:
+// the rows marked « Modifié dans le classeur » correct the base in the app (name, category, size, weight, power, notes).
+// The Atelier publishes these corrections into the base; the script then clears the mark once the base matches.
+SCHEMA.gear = {
+  tab: 'Appareils', aliases: ['appareils synoptique', 'devices', 'materiel', 'gear'],
+  cols: [
+    ['id', 'id', TXT], ['brand', 'Marque', TXT], ['model', 'Modèle', TXT], ['cat', 'Catégorie', TXT],
+    ['u', 'Hauteur rack (U)', NUM], ['w', 'Largeur (mm)', NUM], ['h', 'Hauteur (mm)', NUM], ['d', 'Profondeur (mm)', NUM],
+    ['kg', 'Poids (kg)', NUM], ['typW', 'Conso typique (W)', NUM], ['maxW', 'Conso max (W)', NUM], ['psu', 'Alimentations', NUM],
+    ['url', 'Lien constructeur', TXT], ['notes', 'Notes', TXT], ['edited', 'Modifié dans le classeur', TXT]
+  ]
+};
+export const TABLES = ['panels', 'models', 'lenses', 'compat', 'procs', 'gear'];
 
 /** Rows of the « Processeurs » tab -> references in the PROC_REFS format. */
 function parseProcs(rows, errors, warnings) {
@@ -250,7 +262,20 @@ export function parseWorkbook(tabs) {
     }
   }
   const procs = got.procs ? parseProcs(got.procs, errors, warnings) : null;
-  return { tables: { panels, models, lenses, compat, procs }, maps: { modelIds, lensIds }, errors, warnings };
+  // devices: only the rows changed in the workbook (the others are a copy of the published base)
+  let gear = null;
+  if (got.gear) {
+    gear = [];
+    for (const o of got.gear) {
+      if (!o.id || !txt(o.edited)) continue;
+      const g = { id: o.id };
+      for (const k of ['brand', 'model', 'cat', 'url']) if (txt(o[k])) g[k] = txt(o[k]);
+      g.notes = txt(o.notes);                                // an emptied note empties the device's note
+      for (const k of ['u', 'w', 'h', 'd', 'kg', 'typW', 'maxW', 'psu']) if (o[k] != null) g[k] = o[k];
+      gear.push(g);
+    }
+  }
+  return { tables: { panels, models, lenses, compat, procs, gear }, maps: { modelIds, lensIds }, errors, warnings };
 }
 
 /**
@@ -294,7 +319,7 @@ export function buildDatabase(parsed, cur) {
 
 /** Stable hash of a database (detect a change without a version number to maintain in the sheet). */
 export function dbHash(db) {
-  const s = JSON.stringify([db.panels || null, db.models || null, db.lenses || null, ...(db.procs ? [db.procs] : [])]);
+  const s = JSON.stringify([db.panels || null, db.models || null, db.lenses || null, ...(db.procs ? [db.procs] : []), ...(db.gear && db.gear.length ? [db.gear] : [])]);
   let h1 = 0x811c9dc5, h2 = 0x01000193;
   for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); h1 = Math.imul(h1 ^ c, 16777619); h2 = Math.imul(h2 + c, 2246822519) ^ (h2 >>> 13); }
   return (h1 >>> 0).toString(16).padStart(8, '0') + (h2 >>> 0).toString(16).padStart(8, '0');

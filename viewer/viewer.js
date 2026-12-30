@@ -11,7 +11,7 @@ import { bootHtml, BOOT_CSS } from './js/bootanim.js';
 import { renderCalc, renderPix, toolsLabels } from './tools.js';
 import * as DBS from './dbsync.js';
 
-const VERSION = '0.9.37';
+const VERSION = '0.9.38';
 const $ = (s, el = document) => el.querySelector(s);
 const h = (tag, attrs = {}, ...kids) => {
   const el = document.createElement(tag);
@@ -497,10 +497,14 @@ async function renderViews(main) {
   const name = (S.p.name || 'projet') + ' - ' + (isSyn ? t('synTitle') + (sy && sy.name ? ' - ' + sy.name : '') : (r.name || 'rack'));
   // device sheets (app 1.50.198+): tap a device on the synoptic
   const D = isSyn && sy && sy.devs && Array.isArray(sy.vb) ? sy.devs : null;
-  const k = D ? cv.width / sy.vb[2] : 1;
+  const FV = isSyn && sy && sy.flowV && Array.isArray(sy.vb) && Array.isArray(sy.flowV.list) ? sy.flowV : null;   // app 1.50.366: video flows
+  const k = D || FV ? cv.width / sy.vb[2] : 1;
   const toPx = (d) => ({ x: (d.x - sy.vb[0]) * k, y: (d.y - sy.vb[1]) * k, w: d.w * k, h: d.h * k });
   let cur = null;
-  const onTap = D ? (ix, iy) => {
+  const onTap = D || FV ? (ix, iy) => {
+    const fh = FV && (FV.tags || []).find((g) => { const r = toPx(g), m = 6 * k; return ix >= r.x - m && ix <= r.x + r.w + m && iy >= r.y - m && iy <= r.y + r.h + m; });
+    if (fh) { cur = null; flowSheet(main, FV, fh.ids, goCable); return; }
+    if (!D) return;
     const hit = D.list.find((d) => { const r = toPx(d); return ix >= r.x && ix <= r.x + r.w && iy >= r.y && iy <= r.y + r.h; });
     cur = hit || null; devSheet(main, cur, D.labels, () => { cur = null; }, goCable);
   } : null;
@@ -518,6 +522,11 @@ async function renderViews(main) {
     const kk = cv.width / sy.vb[2], off = -((performance.now() % 900) / 900) * 20;
     ctx.save(); ctx.scale(kk, kk); ctx.translate(-sy.vb[0], -sy.vb[1]);
     ctx.strokeStyle = 'rgba(255,255,255,.6)'; ctx.lineWidth = 1.3; ctx.lineCap = 'butt'; ctx.setLineDash([3, 7]); ctx.lineDashOffset = off;
+    if (FV && FV.tags && FV.tags.length) {                             // 0.9.38: no animation over the flow badges
+      const cp = new Path2D(); cp.rect(sy.vb[0] - 1e4, sy.vb[1] - 1e4, sy.vb[2] + 2e4, sy.vb[3] + 2e4);
+      for (const g of FV.tags) cp.rect(g.x - 2, g.y - 2, g.w + 4, g.h + 4);
+      ctx.clip(cp, 'evenodd');
+    }
     for (const f of FL) ctx.stroke(f.p);
     ctx.restore();
   } : null;
@@ -623,6 +632,31 @@ function devSheet(main, d, lb, onClose, onLink = null) {
         h('small', {}, [x.ref, x.kind, x.len != null ? x.len + ' m' : ''].filter(Boolean).join(' · ')));
       return ln;
     })) : h('div', { class: 'ds-none' }, lb.none));
+  box.append(el);
+}
+/** app 1.50.366: sheet of a video flow (or of every flow of a bundle) — picture, resolution, cables carrying it. */
+function flowSheet(main, F, ids, onLink = null) {
+  const box = main.querySelector('.stagebox'); if (!box) return;
+  const old = box.querySelector('.dev-sheet'); if (old) old.remove();
+  const L = (ids || []).map((id) => F.list.find((f) => f.id === id)).filter(Boolean); if (!L.length) return;
+  const lb = F.labels || {}, kind = (f) => (lb.kind && lb.kind[f.kind]) || '';
+  const parts = [];
+  for (const f of L) {
+    if (L.length > 1) parts.push(h('div', { class: 'ds-sub fl-h' }, h('i', { style: `background:${f.color}` }), `${f.name} · ${f.res}`));
+    if (f.img) parts.push(h('div', { class: 'ds-pic' }, h('img', { src: f.img, alt: f.name, loading: 'lazy' })));
+    parts.push(h('div', { class: 'ds-sub' }, `${lb.cables || 'Cables'} · ${f.cables.length}`));
+    parts.push(h('div', { class: 'ds-links' }, f.cables.map((x) => {
+      const go = onLink && x.u ? () => { el.querySelectorAll('.ds-l.on').forEach((q) => q.classList.remove('on')); ln.classList.add('on'); onLink(x.u); } : null;
+      const ln = h(go ? 'button' : 'div', { class: 'ds-l' + (go ? ' go' : ''), onclick: go, title: go ? t('linkGo') : null }, h('i', { style: `background:${f.color}` }), h('span', { class: 'ds-p' }, x.from), h('span', { class: 'ds-d' }, '→ ' + x.to),
+        x.own ? null : h('small', {}, lb.via || ''));
+      return ln;
+    })));
+  }
+  const one = L.length === 1 ? L[0] : null;
+  const el = h('div', { class: 'dev-sheet fl-sheet' },
+    h('div', { class: 'ds-head' }, h('div', {}, h('small', {}, one ? kind(one) : String(lb.bundle || '{n}').replace('{n}', L.length)), h('h3', {}, one ? `${one.name} · ${one.res}` : L.map((f) => f.name).join(' · '))),
+      h('button', { class: 'ic', 'aria-label': '×', onclick: () => el.remove() }, '×')),
+    ...parts);
   box.append(el);
 }
 /** Side panel of the synoptic (app 1.50.197+): cable list with totals per type, equipment list — CSV download when allowed. */

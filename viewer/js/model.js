@@ -791,6 +791,30 @@ export function newDeck(props = {}) {
   return deepAssign({ on: false, auto: true, w: 12, d: 8, h: 1, x: 0, z: 4, color: '' }, props);
 }
 export const deckOf = (st) => newDeck((st && st.deck) || {});
+/** v1.60.1 — « écran composé »: the sections of a screen with several cabinet models (same s.mix) counted as ONE screen
+ *  when s.mixOne (chosen when cutting it, switched later in the inspector); otherwise each section is a screen. */
+export const screenKey = (s) => (s && s.mix && s.mixOne ? 'mix:' + s.mix : s ? s.id : '');
+/** Name of the screen a surface belongs to: the composite screen's name (its group, else the joint's / its own name
+ *  without the section letter, else its group), or the surface's name. */
+export function screenName(s) {
+  if (!(s && s.mix && s.mixOne)) return s ? s.name : '';
+  return String(s.name || '').replace(/\s+[A-Z]$/, '').trim() || (s.group || '').trim() || s.name;   // « ÉCRAN 2 A » → « ÉCRAN 2 »
+}
+/** Screens as people count them: [{ key, name, surfaces: [...] }] in the order of the list given (default: LED screens). */
+export function logicalScreens(p, list = null) {
+  const src = list || (p.surfaces || []).filter((s) => s.kind !== 'proj'), out = [], at = new Map();
+  for (const s of src) { const k = screenKey(s); if (!at.has(k)) { at.set(k, out.length); out.push({ key: k, name: screenName(s), surfaces: [] }); } out[at.get(k)].surfaces.push(s); }
+  return out;
+}
+/** v1.60.1: height of the venue floor (m). A deck set below the 0 (stage on the 0, audience lower: CAPEO, stairs down
+ *  into the crowd) puts the floor at the deck's base; otherwise 0. stage.floorY, when set, wins. */
+export function floorLevel(st) {
+  if (st && st.floorY != null && isFinite(+st.floorY)) return +st.floorY;
+  const D = deckOf(st);
+  return D.on && +D.y < 0 ? +D.y : 0;
+}
+/** v1.60.1: where the crowd stands: its own height (crowd.y) or the venue floor. */
+export const crowdLevel = (st) => (st && st.crowd && st.crowd.y != null && isFinite(+st.crowd.y) ? +st.crowd.y : floorLevel(st));
 export function newCrowd(props = {}) {
   return deepAssign({ enabled: false, anchor: 'front', width: 30, depth: 18, dist: 3, x: 0, z: 0, avoid: true, density: 1.2, height: 1.75, arms: 15, bounce: false, color: '#1d2028', seed: 7 }, props);
 }
@@ -1014,10 +1038,25 @@ export function surfaceMeters(p, s) {
     const pw = toNum(s.phys && s.phys.w, 0), ph = toNum(s.phys && s.phys.h, 0);
     if (pw > 0) { mx = pw / s.w; my = ph > 0 ? ph / s.h : mx; return { w: s.w * mx, h: s.h * my, mx, my, assumed: false }; }
   }
-  if (pn && pn.cabW && pn.cabH && pn.pxW && pn.pxH) { mx = pn.cabW / pn.pxW / 1000; my = pn.cabH / pn.pxH / 1000; }
+  let fixed = null;
+  if (pn && pn.cabW && pn.cabH && pn.pxW && pn.pxH) {
+    mx = pn.cabW / pn.pxW / 1000; my = pn.cabH / pn.pxH / 1000;
+    // v1.50.362: tile size typed in cm (or m) instead of mm — a 500 mm tile entered « 50 » gave a 0.8 m wide screen
+    // instead of 8 m. Against the pitch, a ×10 / ×1000 mismatch is a unit slip: the pitch wins and the sheet says so.
+    const f = cabUnitFix(pn);
+    if (f) { mx *= f.k; my *= f.k; fixed = f.unit; }
+  }
   else if (s.pitch > 0) { mx = my = s.pitch / 1000; }
   else { mx = my = ((p.stage && p.stage.pitchDefault) || 3.9) / 1000; assumed = true; }
-  return { w: s.w * mx, h: s.h * my, mx, my, assumed };
+  return { w: s.w * mx, h: s.h * my, mx, my, assumed, ...(fixed ? { fixed } : {}) };
+}
+/** v1.50.362: LED tile whose size (mm) disagrees with its pitch by ×10 or ×1000 — { k, unit } to apply, else null. */
+export function cabUnitFix(pn) {
+  const pitch = toNum(pn && pn.pitch, 0); if (!(pitch > 0) || !pn.cabW || !pn.pxW) return null;
+  const r = (pn.cabW / pn.pxW) / pitch;                       // 1 when the tile size is right
+  if (r > 0.07 && r < 0.14) return { k: 10, unit: 'cm' };
+  if (r > 0.0007 && r < 0.0014) return { k: 1000, unit: 'm' };
+  return null;
 }
 
 /** Initial 3D placement from the 2D composition: same relative layout, lowest screen bottom at baseY, centred on X = 0, on the plane Z = z. */
@@ -1802,6 +1841,17 @@ function migrateStyle(st) {
 }
 
 /** Fill missing fields so older / hand-edited files keep working. */
+/** v1.60.0: drop a screen's style overrides that equal the project value (no visual change). A mire applied to
+ *  selected screens used to copy the whole look on each screen, and then the project switches (names, grid…) did
+ *  nothing on them. Returns the number of overrides removed. */
+export function pruneStyleOverrides(p) {
+  let n = 0; const g = (p && p.style) || {};
+  for (const s of (p && p.surfaces) || []) {
+    if (!s.style) continue;
+    for (const k of Object.keys(s.style)) if (k in g && JSON.stringify(s.style[k]) === JSON.stringify(g[k])) { delete s.style[k]; n++; }
+  }
+  return n;
+}
 export function normalizeProject(raw) {
   const base = newProject();
   if (raw && raw._views && !raw.viewerOnly) { raw = { ...raw }; delete raw._views; }   // plans drawn for the Viewer: rebuilt at each save, never edited
@@ -1878,6 +1928,7 @@ export function normalizeProject(raw) {
   if (migratePx) { pushApartComp(p); p._migratedPx = true; }
   applyOutPxMode(p);
   fixJoints(p);   // v1.50.314: continuous patterns left at an old size (pieces re-sized / duplicated before)
+  pruneStyleOverrides(p);   // v1.60.0
   return p;
 }
 
@@ -2187,7 +2238,7 @@ export function distroWays(power) {
     distroOuts(d).forEach((o, oi) => {
       for (let c = 1; c <= o.n; c++) for (let w = 1; w <= o.circuits; w++) {
         inD++;
-        out.push({ di, name: d.name || 'DISTRI ' + (di + 1), oi, label: o.label, short: o.short, conn: c, way: w, k: inD, amps: o.amps, phase: tri ? ((inD - 1) % 3) + 1 : 0 });
+        out.push({ di, did: d.id || '', name: d.name || 'DISTRI ' + (di + 1), oi, label: o.label, short: o.short, conn: c, way: w, k: inD, amps: o.amps, phase: tri ? ((inD - 1) % 3) + 1 : 0, key: (d.id || 'd' + di) + ':' + inD });
       }
     });
   });
@@ -2212,7 +2263,7 @@ export function distroAlloc(p) {
   const pw = p.power || {};
   const empty = { byCircuit: new Map(), screen: new Map(), overflow: [] };
   if (!hasDistros(pw)) return empty;
-  const key = JSON.stringify([pw.distros, pw.distroMode, pw.voltage, pw.basis, pw.amps, pw.derate, pw.linkAmps, pw.leakMa, pw.rcdMa, pw.chainMax, pw.autoNumber, pw.phases,
+  const key = JSON.stringify([pw.distros, pw.distroMode, pw.circuitPins, pw.voltage, pw.basis, pw.amps, pw.derate, pw.linkAmps, pw.leakMa, pw.rcdMa, pw.chainMax, pw.autoNumber, pw.phases,
     p.surfaces.map((s) => [s.id, s.kind, s.w, s.h, s.tile, s.virtual, s.power, s.data && s.data.mode, s.cols, s.rows]), p.cabling]);
   if (key === _allocKey && _alloc) return _alloc;
   const ways = distroWays(pw);
@@ -2221,8 +2272,9 @@ export function distroAlloc(p) {
   const free = byD.map((l) => l.slice());                 // free ways per distri, in order
   const V = Math.max(1, toNum(pw.voltage, 230));
   const loadW = byD.map(() => [0, 0, 0]);
-  const res = { byCircuit: new Map(), screen: new Map(), overflow: [] };
-  const take = (di, c) => { const w = free[di].shift(); if (!w) return false; res.byCircuit.set(c.n, w); loadW[di][w.phase ? w.phase - 1 : 0] += c.W; const l = res.screen.get(c.sid) || []; if (!l.includes(di)) l.push(di); res.screen.set(c.sid, l); return true; };
+  const res = { byCircuit: new Map(), screen: new Map(), overflow: [], pinned: new Map(), badPins: [] };
+  const done = new Set();                                  // v1.60.1: circuits already on a way (pinned by hand)
+  const take = (di, c) => { if (done.has(c.n)) return true; const w = free[di].shift(); if (!w) return false; done.add(c.n); res.byCircuit.set(c.n, w); loadW[di][w.phase ? w.phase - 1 : 0] += c.W; const l = res.screen.get(c.sid) || []; if (!l.includes(di)) l.push(di); res.screen.set(c.sid, l); return true; };
   const anyFree = (c) => { for (let di = 0; di < free.length; di++) if (take(di, c)) return true; return false; };
   // circuits of every screen (own ones, whole shared cable counted where it starts)
   const screens = [];
@@ -2230,8 +2282,19 @@ export function distroAlloc(p) {
     if (s.kind === 'proj') continue;
     const w = toNum(pw.basis === 'avg' ? (s.power.wattsAvg || s.power.wattsMax) : s.power.wattsMax, 0);
     const ch = powerChain(s, pw, p.cabling).circuits, nums = circuitNumbers(p, s);
-    const list = ch.map((c, k) => ({ n: (nums[k] || {}).n, sid: s.id, W: ((nums[k] && nums[k].total) || tileUnits(s, c)) * w, cont: nums[k] && nums[k].cont })).filter((c) => c.n && !c.cont).sort((a, b) => a.n - b.n);
+    const list = ch.map((c, k) => ({ n: (nums[k] || {}).n, k, sid: s.id, W: ((nums[k] && nums[k].total) || tileUnits(s, c)) * w, cont: nums[k] && nums[k].cont })).filter((c) => c.n && !c.cont).sort((a, b) => a.n - b.n);
     if (list.length) screens.push({ s, list, W: list.reduce((a, c) => a + c.W, 0), pin: pw.distros.findIndex((d) => d.id && d.id === s.power.distro) });
+  }
+  // 0. v1.60.1: circuits given to an exact way by hand (power.circuitPins: 'sid#k' → way key 'distriId:k'); a pin that no
+  //    longer fits (way gone, already taken) is reported, not dropped, and the circuit goes on automatically
+  const pinsH = pw.circuitPins && typeof pw.circuitPins === 'object' ? pw.circuitPins : {};
+  for (const sc of screens) for (const c of sc.list) {
+    const pk = pinsH[c.sid + '#' + c.k]; if (!pk) continue;
+    const di = ways.findIndex((w) => w.key === pk) >= 0 ? ways.find((w) => w.key === pk).di : -1;
+    const ix = di >= 0 ? free[di].findIndex((w) => w.key === pk) : -1;
+    if (ix < 0) { res.badPins.push({ sid: c.sid, k: c.k, n: c.n, key: pk }); continue; }
+    const [w] = free[di].splice(ix, 1); done.add(c.n); res.byCircuit.set(c.n, w); res.pinned.set(c.n, w);
+    loadW[di][w.phase ? w.phase - 1 : 0] += c.W; const l = res.screen.get(c.sid) || []; if (!l.includes(di)) l.push(di); res.screen.set(c.sid, l);
   }
   // 1. screens given to a distri
   for (const sc of screens) if (sc.pin >= 0) for (const c of sc.list) if (!take(sc.pin, c)) { if (anyFree(c)) res.overflow.push(c.n); }
@@ -2486,7 +2549,7 @@ export function chainStats(s, ports, perPort, d = {}) {
   const ti = tileInfo(s);
   const pn = s.panel;
   let mx, my;
-  if (pn && pn.cabW && pn.cabH && pn.pxW && pn.pxH) { mx = pn.cabW / pn.pxW / 1000; my = pn.cabH / pn.pxH / 1000; } else mx = my = (s.pitch > 0 ? s.pitch : 3.9) / 1000;
+  if (pn && pn.cabW && pn.cabH && pn.pxW && pn.pxH) { mx = pn.cabW / pn.pxW / 1000; my = pn.cabH / pn.pxH / 1000; const f = cabUnitFix(pn); if (f) { mx *= f.k; my *= f.k; } } else mx = my = (s.pitch > 0 ? s.pitch : 3.9) / 1000;
   const tw = ti.tw * mx, th = ti.th * my;
   let len = 0, mid = 0;
   const lines = chainLines(s, d);
@@ -3325,7 +3388,7 @@ export function synSheets(p) {
   return l.map((e) => (e.id === p.synActive ? { entry: e, syn: p.syn, active: true } : { entry: e, syn: e.data || newSyn(), active: false }));
 }
 /** Devices of every synoptic (racks hold devices of all the rooms). */
-export const allSynDevices = (p) => synSheets(p).flatMap((x) => x.syn.devices);
+export const allSynDevices = (p) => synSheets(p).flatMap((x) => x.syn.devices).filter((d) => !d.ext);   // v1.50.362: external points are not equipment
 /** The synoptic (content) that holds a device, or null. */
 export const synOfDevice = (p, devUid) => { const x = synSheets(p).find((y) => y.syn.devices.some((d) => d.uid === devUid)); return x ? x.syn : null; };
 /** A copy of a synoptic content with new ids for devices, links, zones, blocks and bundles (racks never point at the copy). */

@@ -546,14 +546,14 @@ export class Stage3D {
     const st = (this.h.getProject().stage) || M.newStage();
     if (st.floor) {
       const floor = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), new THREE.MeshStandardMaterial({ color: st.floorColor || '#22262f', roughness: 0.95 }));
-      floor.rotation.x = -Math.PI / 2; floor.position.y = -0.002; floor.name = 'floor';
+      floor.rotation.x = -Math.PI / 2; floor.position.y = M.floorLevel(st) - 0.002; floor.name = 'floor';   // v1.60.1: venue floor below the 0 (deck under the 0)
       g.add(floor);
     }
     if (st.grid) {
       const rt = st.render && st.render.tech ? st.render : null;      // technical plan: grid colours that read on a light or dark floor
       const g1 = new THREE.GridHelper(100, 100, rt ? (rt.techGridA || 0xc4c9d2) : 0x3a404c, rt ? (rt.techGridA || 0xc4c9d2) : 0x2c313b); g1.material.transparent = true; g1.material.opacity = 0.7;
       const g10 = new THREE.GridHelper(100, 10, rt ? (rt.techGridB || 0x9aa1ad) : 0x56607a, rt ? (rt.techGridB || 0x9aa1ad) : 0x56607a);
-      g.add(g1, g10);
+      g1.position.y = g10.position.y = M.floorLevel(st); g.add(g1, g10);
     }
     if (st.axes) { const ax = new THREE.AxesHelper(2); ax.position.y = 0.01; g.add(ax); }
     if (false) {   // v1.50.230: the 1.80 m silhouette is a person of the scene (stage.people, ref: true) — see syncPeople
@@ -586,7 +586,7 @@ export class Stage3D {
     const p = this.h.getProject();
     const st = p.stage;
     const rr = st.render || {};
-    const refKey = JSON.stringify([st.floor, st.grid, st.human, st.axes, !!rr.tech, rr.techGridA, rr.techGridB, rr.techHuman]);
+    const refKey = JSON.stringify([st.floor, st.grid, st.human, st.axes, !!rr.tech, rr.techGridA, rr.techGridB, rr.techHuman, M.floorLevel(st)]);
     if (refKey !== this.refKey) { this.refKey = refKey; this.buildReference(); }
     const seen = new Set();
     for (const s of p.surfaces) {
@@ -1322,7 +1322,7 @@ export class Stage3D {
       for (const m of me.meshes || []) if (shown(m) && !(m.geometry && m.geometry.drawRange && m.geometry.drawRange.count === 0)) list.push(m);
     }
     const hit = pickFirst(this.ray.ray, list);   // BVH per geometry, nearest mesh first (heavy venues stay responsive)
-    return hit ? { model: hit.object.userData.mid, index: hit.object.userData.mindex, name: hit.object.name || (hit.object.parent && hit.object.parent.name) || '', object: hit.object, shift: !!(e.shiftKey || e.metaKey || e.ctrlKey) } : null;
+    return hit ? { model: hit.object.userData.mid, index: hit.object.userData.mindex, name: hit.object.name || (hit.object.parent && hit.object.parent.name) || '', object: hit.object, point: hit.point ? hit.point.toArray() : null, shift: !!(e.shiftKey || e.metaKey || e.ctrlKey) } : null;
   }
   /** Meshes chosen in a multi-selection (outlined in cyan); [] clears. Beyond 400 meshes: one box around them. */
   setMeshMarks(modelId, indices) {

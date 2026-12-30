@@ -476,3 +476,12 @@ button.ds-l:hover, button.ds-l.on { background: var(--accent-soft); }
 button.ds-l { font-size: 12.5px; padding-left: 2px; padding-right: 2px; }
 .synnav ~ .dev-sheet, .stagebox:has(.synnav) .dev-sheet { top: 66px; max-height: calc(100% - 82px); }
 @media (max-width: 640px) { .stagebox:has(.synnav) .dev-sheet { top: auto; max-height: 60%; } }
+/* app 1.50.366: video flow sheet */
+.fl-sheet .fl-h { display: flex; align-items: center; gap: 6px; text-transform: none; letter-spacing: 0; color: var(--t1, #e6e8ec); }
+.fl-sheet .fl-h i { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.fl-sheet .ds-pic img { width: 100%; height: auto; max-height: 220px; object-fit: contain; background: #0c0e12; border-radius: 6px; }
+.fl-sheet .ds-l { display: grid; grid-template-columns: 10px minmax(0, 1fr); column-gap: 8px; row-gap: 1px; align-items: center; text-align: left; }
+.fl-sheet .ds-l > i { grid-row: 1 / span 3; align-self: start; margin-top: 5px; }
+.fl-sheet .ds-l .ds-p, .fl-sheet .ds-l .ds-d, .fl-sheet .ds-l small { grid-column: 2; white-space: normal; overflow-wrap: anywhere; word-break: normal; min-width: 0; width: auto; }
+.fl-sheet .ds-l .ds-d { color: var(--t2, #9aa3b2); }
+.fl-sheet .ds-l .ds-p, .fl-sheet .ds-l .ds-d, .fl-sheet .ds-l small { justify-self: start; text-align: left; }

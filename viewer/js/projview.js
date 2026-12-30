@@ -140,7 +140,7 @@ export class ProjectorLayer {
       const look = pj.color + '|' + pj.resW + 'x' + pj.resH;
       if (e.look !== look) { e.look = look; e.stripe.material.color.set(pj.color); e.lines.material.color.set(pj.color); e.faces.material.color.set(pj.color); }
     }
-    for (const [id, e] of this.items) if (!seen.has(id)) { this.root.remove(e.group, e.outline); e.tex.dispose(); if (e.depthRT) e.depthRT.dispose(); if (e.povRT) e.povRT.dispose(); this.items.delete(id); }
+    for (const [id, e] of this.items) if (!seen.has(id)) { this.root.remove(e.group, e.outline); if (e.impact) { this.root.remove(e.impact); e.impact.geometry.dispose(); } e.tex.dispose(); if (e.depthRT) e.depthRT.dispose(); if (e.povRT) e.povRT.dispose(); this.items.delete(id); }
     const mode = { image: 0, lux: 1, cover: 2 }[st.projView || 'image'] || 0;
     this.U.mode.value = mode;
     const autoN = mode === 0 && st.projExpoAuto !== false ? P.autoNits(p) : 0;   // auto: the brightest projector's white = white on screen
@@ -407,6 +407,7 @@ export class ProjectorLayer {
   updateFrusta(p, list) {
     const recv = this.s.receivers ? this.s.receivers() : [];
     const ray = new THREE.Raycaster();
+    if ((p.stage && p.stage.pjView || 'cone') !== 'cone') this.recvSig = recv.map((o) => o.geometry.uuid + ':' + [12, 13, 14, 0, 2, 8, 10].map((i) => Math.round(o.matrixWorld.elements[i] * 1000)).join(',')).join(';');
     for (const pj of list) {
       const e = this.items.get(pj.id); if (!e) continue;
       const f = P.frustum(pj);
@@ -417,6 +418,11 @@ export class ProjectorLayer {
       const hit = recv.length ? ray.intersectObjects(recv, false)[0] : null;
       const depth = hit ? hit.distance * new THREE.Vector3(f.cx, f.cy, -1).normalize().z * -1 : 12;
       const nB = Math.max(1, Math.min(4, Math.round(+pj.stack || 1)));
+      const mode = (p.stage && p.stage.pjView) || 'cone';              // v1.60.1: 'cone' | 'impact' | 'both'
+      const showCone = mode !== 'impact' && !this.presenting;
+      e.lines.visible = showCone; e.faces.visible = showCone;
+      const mw = e.group.matrixWorld.elements.map((v) => Math.round(v * 1e4)).join(',');
+      this.updateImpact(p, pj, e, f, recv, mode !== 'cone' && !this.presenting, mw);
       const fkey = [f.l, f.r, f.b, f.t, depth.toFixed(3), nB].join(',');
       e.hitDepth = hit ? depth : null;
       if (fkey === e.fkey) continue;
@@ -435,6 +441,36 @@ export class ProjectorLayer {
     }
   }
 
+  /**
+   * v1.60.1 — where the image really lands (tester: a projector at an angle still showed a square cone): the edges of its
+   * raster cast onto the receiving surfaces (24 rays a side), drawn as a coloured outline in world space; keystone and
+   * curved screens follow, recomputed only when the projector, its lens or the surfaces moved.
+   */
+  updateImpact(p, pj, e, f, recv, on, mw) {
+    if (!on || !recv.length) { if (e.impact) e.impact.visible = false; return; }
+    const key = [mw, f.l, f.r, f.b, f.t, recv.length, this.recvSig || 0].join('|');
+    if (e.impact && e.impactKey === key) { e.impact.visible = true; return; }
+    e.impactKey = key;
+    const ray = new THREE.Raycaster(), o = new THREE.Vector3().setFromMatrixPosition(e.group.matrixWorld), N = 24, pts = [];
+    const edge = (x0, y0, x1, y1) => { for (let i = 0; i < N; i++) { const u = i / N; pts.push([x0 + (x1 - x0) * u, y0 + (y1 - y0) * u]); } };
+    edge(f.l, f.t, f.r, f.t); edge(f.r, f.t, f.r, f.b); edge(f.r, f.b, f.l, f.b); edge(f.l, f.b, f.l, f.t);
+    const P3 = [];
+    for (const [x, y] of pts) {
+      const d = new THREE.Vector3(x, y, -1).normalize().transformDirection(e.group.matrixWorld);
+      ray.set(o, d); ray.far = 400;
+      const h = ray.intersectObjects(recv, false)[0];
+      P3.push(h ? h.point.clone().addScaledVector(h.face ? h.face.normal.clone().transformDirection(h.object.matrixWorld) : d.clone().negate(), 0.01) : null);
+    }
+    const L = [];
+    for (let i = 0; i < P3.length; i++) { const a = P3[i], b = P3[(i + 1) % P3.length]; if (a && b && a.distanceTo(b) < 6) L.push(a.x, a.y, a.z, b.x, b.y, b.z); }
+    if (!e.impact) {
+      e.impact = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: pj.color || '#FFB020', depthTest: true, transparent: true, opacity: 0.95 }));
+      e.impact.renderOrder = 5; e.impact.name = 'pj-impact'; this.root.add(e.impact);
+    }
+    e.impact.material.color.set(pj.color || '#FFB020');
+    e.impact.geometry.dispose(); e.impact.geometry = new THREE.BufferGeometry(); e.impact.geometry.setAttribute('position', new THREE.Float32BufferAttribute(L, 3));
+    e.impact.visible = true;
+  }
   /** Every mesh standing for a person: audience (instanced), the scale silhouette, placed people. */
   peopleMeshes() {
     const s = this.s, out = [];
@@ -522,7 +558,7 @@ export class ProjectorLayer {
       e.faces.material.opacity = on ? 0.08 : 0.04;
     }
   }
-  setPresentation(on) { for (const e of this.items.values()) { e.lines.visible = !on; e.faces.visible = !on; if (on) e.outline.visible = false; } }
+  setPresentation(on) { this.presenting = !!on; for (const e of this.items.values()) { e.lines.visible = !on; e.faces.visible = !on; if (on) { e.outline.visible = false; if (e.impact) e.impact.visible = false; } } }
   pickables() { const a = []; for (const e of this.items.values()) if (e.group.visible) a.push(e.body, e.stripe); return a; }
 }
 

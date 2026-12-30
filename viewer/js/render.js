@@ -352,19 +352,23 @@ export class Renderer {
       if (!perSl) box = { x: -J.ox, y: -J.oy, w: J.W0, h: J.H0 };
       const ls = perSl ? { ...s, name: J.name } : { ...s, name: J.name, w: J.W0, h: J.H0, ...(s._led ? { _led: { w: Math.round(J.W0 * s._led.w / s.w), h: Math.round(J.H0 * s._led.h / s.h) } } : {}) };
       ctx.save(); ctx.beginPath(); ctx.rect(0, 0, s.w, s.h); ctx.clip();
-      drawLabel(ctx, ls, st, box);
-      if (p && Array.isArray(st.logoSlots)) for (const slot of st.logoSlots) { const img = this.slotImage(p, slot); if (img) drawLogoSlot(ctx, img, slot, box); }
-      if (Array.isArray(st.textSlots)) for (const slot of st.textSlots) drawTextSlot(ctx, formatSurfaceText(slot.text, p, ls), slot, box, st);
+      withPixelAspect(ctx, box || { x: 0, y: 0, w: s.w, h: s.h }, p ? pxAspect(p, s) : 1, (bx) => {   // v1.60.1: texts and logos round on the LED, like the circles
+        drawLabel(ctx, ls, st, bx);
+        if (p && Array.isArray(st.logoSlots)) for (const slot of st.logoSlots) { const img = this.slotImage(p, slot); if (img) drawLogoSlot(ctx, img, slot, bx); }
+        if (Array.isArray(st.textSlots)) for (const slot of st.textSlots) drawTextSlot(ctx, formatSurfaceText(slot.text, p, ls), slot, bx, st);
+      });
       ctx.restore();
       if (st.anim && st.anim.enabled) drawAnim(ctx, s, st, t, p);
       return;
     }
-    drawLabel(ctx, s, st, box);
-    if (p && Array.isArray(st.logoSlots)) for (const slot of st.logoSlots) {
-      const img = this.slotImage(p, slot);
-      if (img) drawLogoSlot(ctx, img, slot, box);
-    }
-    if (Array.isArray(st.textSlots)) for (const slot of st.textSlots) drawTextSlot(ctx, formatSurfaceText(slot.text, p, s), slot, box, st);
+    withPixelAspect(ctx, box || { x: 0, y: 0, w: s.w, h: s.h }, p ? pxAspect(p, s) : 1, (bx) => {   // v1.60.1
+      drawLabel(ctx, s, st, bx);
+      if (p && Array.isArray(st.logoSlots)) for (const slot of st.logoSlots) {
+        const img = this.slotImage(p, slot);
+        if (img) drawLogoSlot(ctx, img, slot, bx);
+      }
+      if (Array.isArray(st.textSlots)) for (const slot of st.textSlots) drawTextSlot(ctx, formatSurfaceText(slot.text, p, s), slot, bx, st);
+    });
     if (st.anim && st.anim.enabled) drawAnim(ctx, s, st, t, p);
   }
 }
@@ -765,6 +769,7 @@ function drawSurfaceBase(ctx, s, st, logoImg, p) {
       ctx.strokeStyle = rgba('#000000', (st.numberingOpacity ?? 0.75) * 0.6);
       ctx.lineWidth = Math.max(1, fs * 0.12);
       const counter = { i: 0 };
+      const par = p ? pxAspect(p, s) : 1, parX = par > 1 ? 1 / par : 1, parY = par < 1 ? par : 1;
       let portMap = null;
       if ((st.numbering === 'port' || st.numbering === 'portno') && p) {
         portMap = new Map();
@@ -777,8 +782,8 @@ function drawSurfaceBase(ctx, s, st, logoImg, p) {
         counter.i++;
         const txt = portMap ? (portMap.get(c + ',' + r) || '') : tileNumber(st.numbering, c + oc, r + orr, tiG, counter);
         const cx = (xs[c] + xs[c + 1]) / 2, ty = ys[r] + fs * 0.35;
-        ctx.strokeText(txt, cx, ty);
-        ctx.fillText(txt, cx, ty);
+        if (par !== 1) { ctx.save(); ctx.translate(cx, ty); ctx.scale(parX, parY); ctx.strokeText(txt, 0, 0); ctx.fillText(txt, 0, 0); ctx.restore(); }   // v1.60.1: round on the LED
+        else { ctx.strokeText(txt, cx, ty); ctx.fillText(txt, cx, ty); }
       }
       ctx.restore();
     }
@@ -802,6 +807,14 @@ function drawSurfaceBase(ctx, s, st, logoImg, p) {
 /** Circle, diagonals, axes, concentric circles, border and corner markers of a screen (W × H frame). */
 /** v1.50.314: width ÷ height of one pixel (open cabinets « 1 line in 2 »: 0.5) — the circles of the pattern are drawn
  *  as ellipses in pixels so they are round on the LED. 1 for square pixels / unknown cabinets. */
+/** v1.60.1: draws fn(box) so that what it draws keeps its proportions on the LED (pixels not square): the context is
+ *  squeezed by the pixel ratio around the box centre and fn gets the box in the squeezed space. */
+function withPixelAspect(ctx, box, par, fn) {
+  if (!(par > 0) || par === 1) { fn(box); return; }
+  const sx = par > 1 ? 1 / par : 1, sy = par < 1 ? par : 1, cx = box.x + box.w / 2, cy = box.y + box.h / 2;
+  ctx.save(); ctx.translate(cx, cy); ctx.scale(sx, sy);
+  try { fn({ x: -box.w / sx / 2, y: -box.h / sy / 2, w: box.w / sx, h: box.h / sy }); } finally { ctx.restore(); }
+}
 function pxAspect(p, s) {
   try { const m = surfaceMeters(p, s); if (m.assumed || !(m.mx > 0 && m.my > 0)) return 1; const a = m.mx / m.my; return Math.abs(a - 1) < 0.02 ? 1 : a; } catch (_) { return 1; }
 }
@@ -1268,7 +1281,8 @@ const animPhase = (a, t) => { const period = 8 / Math.max(0.05, toNum(a.speed, 1
 const STAGE_TYPES = ['scan', 'bar', 'cross', 'sweep'];
 function drawAnim(ctx, s, st, t, p) {
   const a = st.anim;
-  let space = p && (a.space === 'comp' || a.space === 'stage') ? a.space : 'screen';
+  let space = p && (a.space === 'comp' || a.space === 'stage' || a.space === 'layout') ? a.space : 'screen';
+  if (space === 'layout' && FX_SCREEN_ONLY.includes(a.type)) space = 'screen';
   if (FX_SCREEN_ONLY.includes(a.type)) space = 'screen';                  // corners, cabinets, cabling: each screen's frame
   else if (space === 'stage' && !STAGE_TYPES.includes(a.type)) space = 'comp';   // v1.50.310 effects: flat, run over the composition
   const info = { name: p && p.name, chain: null };
@@ -1289,7 +1303,23 @@ function drawAnim(ctx, s, st, t, p) {
   ctx.save();
   if (space === 'stage' && !(s.stage && s.stage.placed)) { /* screen not in the 3D stage: nothing crosses it */ }
   else if (space === 'stage') drawAnimStage(ctx, s, a, t, p);
-  else if (space === 'comp') {
+  else if (space === 'layout') {
+    // v1.60.1: the animation runs over a Content Layout as the creatives draw it; each screen shows its zone of it
+    // (screen → composition → its zone in the layout: place, quarter turn, scale). A screen not in the layout stays dark.
+    const md = (p.contents || []).find((c) => c && c.id === a.layout) || (p.contents || []).find((c) => c && Array.isArray(c.zones) && c.zones.length);
+    const z = md && md.zones.find((q) => q.surfaceId === s.id);
+    if (z) {
+      const b = compBox(s), r = b.rot * Math.PI / 180, c = Math.cos(r), sn = Math.sin(r), fx = s.comp.flip ? -1 : 1, cs = compScale(s);
+      const m = new DOMMatrix([c * fx, sn * fx, -sn, c, b.x + b.w / 2, b.y + b.h / 2]).multiply(new DOMMatrix([cs.sx, 0, 0, cs.sy, 0, 0])).multiply(new DOMMatrix([1, 0, 0, 1, -s.w / 2, -s.h / 2]));
+      const turned = z.rot === 90 || z.rot === 270, zw = (turned ? b.h : b.w) * z.scale, zh = (turned ? b.w : b.h) * z.scale;
+      const zr = z.rot * Math.PI / 180;
+      const Z = new DOMMatrix().translate(z.x + zw / 2, z.y + zh / 2).rotate(z.rot).scale(z.scale, z.scale).translate(-(b.x + b.w / 2), -(b.y + b.h / 2));
+      void zr;
+      const inv = Z.multiply(m).inverse();
+      ctx.transform(inv.a, inv.b, inv.c, inv.d, inv.e, inv.f);
+      drawAnimFlat(ctx, md.w, md.h, a, t, info);
+    }
+  } else if (space === 'comp') {
     // surface → composition: translate(box centre) · rotate · flip · translate(−w/2, −h/2); draw in composition pixels
     const b = compBox(s), r = b.rot * Math.PI / 180, c = Math.cos(r), sn = Math.sin(r), fx = s.comp.flip ? -1 : 1;
     const cs = compScale(s);

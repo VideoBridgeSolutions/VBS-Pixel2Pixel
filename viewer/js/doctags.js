@@ -3,7 +3,7 @@
 // an English alias for each tag ({lieu} = {venue}), plus the user's own fields ({regie}, {num_plan}…).
 // {tag|text} gives "text" when the value is empty; unknown tags are left as they are (visible on the sheet = typo).
 import {
-  cablingSummary, powerSummary, surfaceStats, surfaceMeters, hasDistros, procModelLabel, kva, scopeProject
+  cablingSummary, powerSummary, surfaceStats, surfaceMeters, hasDistros, procModelLabel, kva, scopeProject, logicalScreens
 } from './model.js';
 
 // [key, english alias, label FR, label EN]
@@ -104,7 +104,9 @@ export function tagValues(p, O, ctx = {}) {
     m2 += mm.w * mm.h; px += s.w * s.h; kg += st.kg || 0;
     const k = pn ? `${pn.brand} ${pn.model}`.trim() : '—';
     const dim = pn && pn.cabW ? (pn.frame ? `${Math.round(pn.cabW / pn.frame.c)} × ${Math.round(pn.cabH / pn.frame.r)}` : `${pn.cabW} × ${pn.cabH}`) : '';
-    const e = models.get(k) || { k, dim, tiles: 0, pitch: pn ? pn.pitch : s.pitch }; e.tiles += st.tiles || 0; models.set(k, e);
+    // v1.60.1: one line per model AND cabinet size (tester: the 1000 × 500 and 500 × 500 of the same range were counted as one)
+    const mk = k + '|' + dim + '|' + (pn ? pn.pitch : s.pitch);
+    const e = models.get(mk) || { k, dim, tiles: 0, pitch: pn ? pn.pitch : s.pitch }; e.tiles += st.tiles || 0; models.set(mk, e);
   }
   const ml = [...models.values()].map((e) => ({ ...e, spare: pct > 0 ? Math.ceil(e.tiles * pct / 100) : 0 }));
   const spare = ml.reduce((a, e) => a + e.spare, 0), tiles = ml.reduce((a, e) => a + e.tiles, 0);
@@ -120,10 +122,10 @@ export function tagValues(p, O, ctx = {}) {
     planche: ctx.sheet || '', dossier: t('fv.dossier'),
     page: '', pages: '', date: now.toLocaleDateString(loc), heure: now.toLocaleTimeString(loc, { hour: '2-digit', minute: '2-digit' }), annee: String(now.getFullYear()),
     format: ({ A4L: 'A4', A4P: 'A4', A3L: 'A3' })[LY.format] || 'A4', version_app: ctx.appVersion || '', bandeau: F.kicker || '',
-    nb_ecrans: String(leds.length), ecrans: leds.map((s) => s.name).join(', '),
+    nb_ecrans: String(logicalScreens(p, leds).length), ecrans: logicalScreens(p, leds).map((x) => x.name).join(', '),   // v1.60.1: a composite screen counts once
     dalles: fmt(tiles), spare: spare ? fmt(spare) : '', dalles_spare: fmt(tiles + spare),
     dalles_detail: ml.map((e) => `${fmt(e.tiles)} × ${e.k}${e.dim ? ' - ' + e.dim : ''}`).join(' · '),
-    modeles: ml.map((e) => e.k).join(', '),
+    modeles: ml.map((e) => (ml.filter((o) => o.k === e.k).length > 1 && e.dim ? `${e.k} (${e.dim})` : e.k)).filter((x, i, a) => a.indexOf(x) === i).join(', '),
     pitch: [...new Set(ml.map((e) => e.pitch).filter((x) => +x > 0))].map((x) => String(x).replace('.', en ? '.' : ',')).join(' / '),
     surface_m2: m2 ? fmt(m2, 1) : '', pixels: fmt(px), poids_kg: kg ? fmt(kg) : '',
     composition: p.composition ? `${p.composition.w} × ${p.composition.h}` : '',

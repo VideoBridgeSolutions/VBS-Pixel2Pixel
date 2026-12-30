@@ -3,7 +3,7 @@ import { Muxer, ArrayBufferTarget } from '../vendor/mp4-muxer.mjs';
 import {
   getOutput, tileInfo, physicalSize, surfaceStats, cablingSummary, viewingDistance, kva,
   slicesOfSurface, sliceName, PROCESSORS, dataChain, powerChain, portLabels, portUsage, circuitStarts, circuitNumbers, circuitPhase, circuitWay, hasDistros,
-  powerSummary, multiOf, MAINS, brandSig, getBrand, scopeProject, stageAxes, procSlot, unitOf, unitCvt, cvtNeed, unitHasOwn, procModelLabel, procRef, procSource, procFixed, procDeclared, unplacedScreens
+  powerSummary, multiOf, MAINS, brandSig, getBrand, scopeProject, stageAxes, procSlot, unitOf, unitCvt, cvtNeed, unitHasOwn, procModelLabel, procRef, procSource, procFixed, procDeclared, unplacedScreens, logicalScreens, screenKey, screenName
 } from './model.js';
 import { projectorRows, screenProjection } from './projectors.js';
 import { frontPages, frontOptions, spareList, FRONT_DEFAULTS, FRONT_LOOKS, compactCart, FONT_STACKS, THEME_DEFAULTS, themeOf, defaultCart, cartOf, tagSegments, tagLines, cartoucheSvg, cartHeight } from './frontview.js';
@@ -241,12 +241,19 @@ export function circuitRows(p, s) {
     const nb = nums[k] || { n: k + 1 }; if (nb.cont) return null;
     const tiles = nb.total || c.length, n = nb.n, W = tiles * w;
     const wy = hasDistros(pw) ? circuitWay(pw, n, p) : null;
-    return { n, phase: circuitPhase(pw, n, p), tiles, W, A: W / V, load: W / V / A, multi: mu ? Math.ceil(n / mu.circuits) : 0, way: mu ? ((n - 1) % mu.circuits) + 1 : 0, from: c[0], to: c[c.length - 1], shared: nb.next,
+    const wAvg = Number(s.power.wattsAvg) || 0;
+    return { n, phase: circuitPhase(pw, n, p), tiles, W, A: W / V, load: W / V / A, Aavg: wAvg ? tiles * wAvg / V : 0, cap: A, multi: mu ? Math.ceil(n / mu.circuits) : 0, way: mu ? ((n - 1) % mu.circuits) + 1 : 0, from: c[0], to: c[c.length - 1], shared: nb.next,
       outlet: hasDistros(pw) ? (wy ? `${wy.name} · ${wy.short} ${wy.conn}·${wy.way}` : '—') : '',
       di: wy ? wy.di : null, oi: wy ? wy.oi : 0, conn: wy ? wy.conn : 0, short: wy ? wy.short : '', way2: wy ? wy.way : 0 };
   }).filter(Boolean);
 }
 
+/** v1.60.1: load of a circuit against its rating, as on the power cabling screen: a small bar (green ≤ 80 %, orange ≤ 100 %,
+ *  red above) and the %. One table cell. */
+export function loadGauge(r) {
+  const pc = Math.round((r.load || 0) * 100), cls = r.load > 1 ? 'bad' : r.load > 0.8 ? 'w' : 'ok';
+  return `<td class="m gauge ${cls}"><i><u style="width:${Math.min(100, pc)}%"></u></i>${pc} %</td>`;
+}
 /** Default options of the technical file (saved with the project in p.docExport; the export wizard edits them). */
 export function defaultDocExport() {
   return {
@@ -399,7 +406,7 @@ export function buildPdfHtml(p, images, t, appVersion, opts = null, ctx = {}) {
     [p.surfaces.length, L('surfaces')], [pjBodies || '—', L('projectors')], [pjLm ? fmt(pjLm) : '—', L('lumens')], [p.outputs.length, L('videoOuts')],
     [projScreens.reduce((a, s) => a + screenProjection(p, s).blends, 0) || '—', L('blends')], [pjW ? fmt(pjW / 1000, 1) : '—', L('kwProj')], [pjKg ? fmt(pjKg) : '—', 'kg'], [p.slices.length, 'Slices']
   ] : [
-    [leds.length, L('screens')], [fmt(sum.tiles), L('tiles')],
+    [logicalScreens(p, leds).length, L('screens')], [fmt(sum.tiles), L('tiles')],   // v1.60.1: a composite screen counts once
     [withCab ? sum.mainPorts + (sum.backupPorts ? ' + ' + sum.backupPorts : '') : '—', L('ports') + ' · ' + (sum.mainProcs + (sum.backupProcs ? ' + ' + sum.backupProcs : '')) + ' ' + L('procShort')],
     [withCab && ps.circuits ? ps.circuits : '—', L('circuits') + ' ' + (pwr.amps || 16) + ' A'],
     [ps.Wmax ? fmt(ps.Wmax / 1000, 1) : '—', L('kwMax') + (ps.Wavg && ps.Wavg !== ps.Wmax ? ` · ${fmt(ps.Wavg / 1000, 1)} ${L('avg')}` : '')],
@@ -499,14 +506,21 @@ export function buildPdfHtml(p, images, t, appVersion, opts = null, ctx = {}) {
     const W = O.screensWeight !== false, V = !!O.screensVision;
     const cols = 6 + (hasLed ? 3 : 0) + (W ? 2 : 0) + (V ? 1 : 0) + (withCab && hasLed ? 2 : 0);
     let n = 0;
+    const seen = new Map();                                          // v1.60.1: the sections of a composite screen share its number
     const row = (s) => {
-      n++;
+      const key = screenKey(s), first = !seen.has(key);
+      if (first) seen.set(key, ++n);
+      const num = seen.get(key), part = s.mix && s.mixOne;
+      if (isProj(s)) return `<tr><td class="n">${num}</td><td><b>${escHtml(s.name)}</b><br><small>${L('projScreen')}</small></td>` + rowCells(s);
+      if (part && !first) return `<tr class="part"><td class="n">↳</td><td><b>${escHtml(s.name)}</b>${s.panel ? '<br><small>' + escHtml(s.panel.brand + ' ' + s.panel.model) + '</small>' : ''}</td>` + rowCells(s);
+      return `<tr><td class="n">${num}</td><td><b>${escHtml(part ? screenName(s) : s.name)}</b>${part ? ' <small>· ' + escHtml(s.name) + '</small>' : ''}${s.panel ? '<br><small>' + escHtml(s.panel.brand + ' ' + s.panel.model) + '</small>' : ''}</td>` + rowCells(s);
+    };
+    const rowCells = (s) => {
       if (isProj(s)) { const P = screenProjection(p, s);
-        return `<tr><td class="n">${n}</td><td><b>${escHtml(s.name)}</b><br><small>${L('projScreen')}</small></td><td class="m">${s.w} × ${s.h}</td>${hasLed ? `<td class="m" colspan="3">${escHtml(physicalSize(s) || '—')}${P.pxmm ? ` · ${fmt(P.pxmm, 2)} mm/px` : ''}</td>` : `<td class="m">${escHtml(physicalSize(s) || '—')}</td>`}${W ? `<td class="m r">${P.kg ? fmt(P.kg) : '—'}</td><td class="m r">${P.watts ? fmt(P.watts / 1000, 2) : '—'}</td>` : ''}${V ? '<td></td>' : ''}${withCab && hasLed ? '<td></td><td></td>' : ''}<td class="small">${outNames(s).map(escHtml).join(', ') || '—'}</td></tr>`; }
+        return `<td class="m">${s.w} × ${s.h}</td>${hasLed ? `<td class="m" colspan="3">${escHtml(physicalSize(s) || '—')}${P.pxmm ? ` · ${fmt(P.pxmm, 2)} mm/px` : ''}</td>` : `<td class="m">${escHtml(physicalSize(s) || '—')}</td>`}${W ? `<td class="m r">${P.kg ? fmt(P.kg) : '—'}</td><td class="m r">${P.watts ? fmt(P.watts / 1000, 2) : '—'}</td>` : ''}${V ? '<td></td>' : ''}${withCab && hasLed ? '<td></td><td></td>' : ''}<td class="small">${outNames(s).map(escHtml).join(', ') || '—'}</td></tr>`; }
       const ti = tileInfo(s), st = stats(s), vd = viewingDistance(s.pitch), pr = withCab ? portRows(p, s) : [], cr = withCab ? circuitRows(p, s) : [];
       const noW = withCab && ps.circuits >= 0 && !(s.power && +s.power.wattsMax);
-      return `<tr><td class="n">${n}</td><td><b>${escHtml(s.name)}</b>${s.panel ? '<br><small>' + escHtml(s.panel.brand + ' ' + s.panel.model) + '</small>' : ''}</td>
-        <td class="m">${s.w} × ${s.h}</td><td class="m">${ti.cols} × ${ti.rows} = ${st.tiles}${ti.partial ? ' <span class="w">⚠</span>' : ''}</td>
+      return `<td class="m">${s.w} × ${s.h}</td><td class="m">${ti.cols} × ${ti.rows} = ${st.tiles}${ti.partial ? ' <span class="w">⚠</span>' : ''}</td>
         <td class="m">${escHtml(physicalSize(s) || '—')}</td><td class="m">${s.pitch ? fmt(s.pitch, s.pitch < 10 ? 2 : 1) + ' mm' : '—'}</td>
         ${W ? `<td class="m r">${st.kg ? fmt(st.kg) : '—'}</td><td class="m r">${st.wattsMax ? fmt(st.wattsMax / 1000, 2) : '<span class="w">?</span>'}</td>` : ''}
         ${V ? `<td class="m">${vd ? vd.min + ' / ' + vd.opt + ' m' : '—'}</td>` : ''}
@@ -514,7 +528,7 @@ export function buildPdfHtml(p, images, t, appVersion, opts = null, ctx = {}) {
         <td class="small">${outNames(s).map(escHtml).join(', ') || '<span class="w">—</span>'}</td></tr>`;
     };
     const sortTxt = { output: L('sortOutput'), group: L('sortGroup'), list: L('sortList') }[O.screensSort] || '';
-    sections.push(page('', L('screensTitle'), `<h2>${L('screensTitle')} <small>${p.surfaces.length} ${L('screensShort')} · ${escHtml(sortTxt)}</small></h2>
+    sections.push(page('', L('screensTitle'), `<h2>${L('screensTitle')} <small>${logicalScreens(p, p.surfaces).length} ${L('screensShort')} · ${escHtml(sortTxt)}</small></h2>
       <table class="scr"><thead><tr><th></th><th>${L('surface')}</th><th>Pixels</th>${hasLed ? `<th>${L('tiles')}</th><th>${L('sizeM')}</th><th>Pitch</th>` : `<th>${L('phys')}</th>`}${W ? `<th class="r">kg</th><th class="r">kW</th>` : ''}${V ? `<th>${L('vision')}</th>` : ''}${withCab && hasLed ? `<th>Data</th><th>${L('powerShort')}</th>` : ''}<th>${L('outputShort')}</th></tr></thead>
       <tbody>${groups.map((g) => (g.title ? `<tr class="grp"><td colspan="${cols}">${escHtml(g.title)}</td></tr>` : '') + g.list.map(row).join('')).join('')}</tbody></table>
       <div class="note">${withCab ? L('screensNote') + ' ' : ''}${V ? L('footer') : L('weightsNote')}</div>`));
@@ -657,13 +671,13 @@ export function buildPdfHtml(p, images, t, appVersion, opts = null, ctx = {}) {
       let lastK = null, html = '';
       for (const { s, r } of rows) {
         const k = r.oi + ':' + r.conn;
-        if (k !== lastK) { lastK = k; const scr = [...new Set(rows.filter((x) => x.r.oi + ':' + x.r.conn === k).map((x) => x.s.name))]; html += `<tr class="grp"><td colspan="6">${escHtml(r.short)} ${r.conn} · ${escHtml(scr.join(' · '))}</td></tr>`; }
-        html += `<tr><td class="m">${r.conn}·${r.way2}</td><td class="m"><b>C${r.n}</b></td><td class="m">${r.phase || ''}</td><td>${escHtml(s.name)}</td><td class="m r">${r.tiles}</td><td class="m r${r.load > 1 ? ' bad' : r.load > 0.8 ? ' w' : ''}">${fmt(r.A, 1)}</td></tr>`;
+        if (k !== lastK) { lastK = k; const scr = [...new Set(rows.filter((x) => x.r.oi + ':' + x.r.conn === k).map((x) => x.s.name))]; html += `<tr class="grp"><td colspan="7">${escHtml(r.short)} ${r.conn} · ${escHtml(scr.join(' · '))}</td></tr>`; }
+        html += `<tr><td class="m">${r.conn}·${r.way2}</td><td class="m"><b>C${r.n}</b></td><td class="m">${r.phase || ''}</td><td>${escHtml(s.name)}</td><td class="m r">${r.tiles}</td><td class="m r${r.load > 1 ? ' bad' : r.load > 0.8 ? ' w' : ''}">${fmt(r.A, 1)}</td>${loadGauge(r)}</tr>`;
       }
       const conns = D.conns.map((c) => { const rr = rows.filter((x) => x.r.oi === c.oi && x.r.conn === c.conn); return `<tr><td class="m"><b>${escHtml(c.short)} ${c.conn}</b></td><td class="m small">${escHtml(c.txt)}</td><td class="small">${escHtml([...new Set(rr.map((x) => x.s.name))].join(' · '))}</td><td class="m r">${rr.length ? fmt(Math.max(...rr.map((x) => x.r.A)), 1) : '—'}</td></tr>`; }).join('');
       sections.push(page('', L('powerTitle') + ' — ' + D.name, `<h2>${L('powerTitle')} <span class="chip power">${escHtml(D.name)}</span> <small>${D.a} A ${D.tri ? 'tri' : 'mono'} · ${D.used} / ${D.ways} ${L('circuitsShort')} · ${Math.round(D.load * 100)} %</small></h2>
         <div class="g2"><div><div class="phases">${bars(D.ampsPhase, D.a || maxA, [1, 2, 3].map((n) => rows.filter((x) => String(x.r.phase).endsWith(String(n))).length))}</div>
-        <table class="c${rows.length > 40 ? ' dense2' : rows.length > 28 ? ' dense' : ''}"><thead><tr><th>${L('outletWay')}</th><th>${L('circuit')}</th><th>${L('phase')}</th><th>${L('surface')}</th><th class="r">${L('tiles')}</th><th class="r">A</th></tr></thead><tbody>${html}</tbody></table></div>
+        <table class="c${rows.length > 40 ? ' dense2' : rows.length > 28 ? ' dense' : ''}"><thead><tr><th>${L('outletWay')}</th><th>${L('circuit')}</th><th>${L('phase')}</th><th>${L('surface')}</th><th class="r">${L('tiles')}</th><th class="r">A</th><th>${L('load')}</th></tr></thead><tbody>${html}</tbody></table></div>
         <div><table><thead><tr><th>${L('outlet')}</th><th>${L('circuits')}</th><th>${L('screens')}</th><th class="r">A max</th></tr></thead><tbody>${conns}</tbody></table>
         <div class="note">${L('distroNote')}</div></div></div>`));
     }
@@ -675,17 +689,17 @@ export function buildPdfHtml(p, images, t, appVersion, opts = null, ctx = {}) {
       if (!rs.length) continue;
       const Wt = rs.reduce((a, x) => a + x.r.W, 0), dst = !!ps.distros;
       let lastS = null, html = '', nRows = 0;
-      const ncol = 5 + (ps.tri ? 1 : 0) + (mu ? 1 : 0) + (dst ? 1 : 0);
+      const ncol = 6 + (ps.tri ? 1 : 0) + (mu ? 1 : 0) + (dst ? 1 : 0);
       for (const { s, r } of rs.sort((a, b) => natCmp(a.s.name, b.s.name) || a.r.n - b.r.n)) {
         if (s !== lastS) { lastS = s; html += `<tr class="grp"><td colspan="${ncol}">${escHtml(s.name)}</td></tr>`; nRows++; }
-        html += `<tr><td class="m"><b>C${r.n}</b></td>${ps.tri ? `<td class="m">${r.phase}</td>` : ''}${mu ? `<td class="m">${r.multi ? r.multi + '·' + r.way : ''}</td>` : ''}${dst ? `<td class="small">${escHtml(r.outlet)}</td>` : ''}<td class="m r">${r.tiles}</td><td class="m r">${fmt(r.W)}</td><td class="m r${r.load > 1 ? ' bad' : r.load > 0.8 ? ' w' : ''}">${fmt(r.A, 1)}</td><td class="m">${tileRef(r.from)} → ${tileRef(r.to)}</td></tr>`; nRows++;
+        html += `<tr><td class="m"><b>C${r.n}</b></td>${ps.tri ? `<td class="m">${r.phase}</td>` : ''}${mu ? `<td class="m">${r.multi ? r.multi + '·' + r.way : ''}</td>` : ''}${dst ? `<td class="small">${escHtml(r.outlet)}</td>` : ''}<td class="m r">${r.tiles}</td><td class="m r">${fmt(r.W)}</td><td class="m r${r.load > 1 ? ' bad' : r.load > 0.8 ? ' w' : ''}">${fmt(r.A, 1)}${r.Aavg ? `<small> · ${fmt(r.Aavg, 1)}</small>` : ''}</td>${loadGauge(r)}<td class="m">${tileRef(r.from)} → ${tileRef(r.to)}</td></tr>`; nRows++;
       }
       sections.push(outPage(o, 'power', im.power, html, nRows, `<div class="mini"><b>${rs.length}</b> ${L('circuitsShort')} · <b>${fmt(Wt / 1000, 2)}</b> kW · ${pwr.voltage} V / ${pwr.amps} A</div>`,
-        `<th>${L('circuit')}</th>${ps.tri ? `<th>${L('phase')}</th>` : ''}${mu ? '<th>Multi</th>' : ''}${dst ? `<th>${L('distro')}</th>` : ''}<th class="r">${L('tiles')}</th><th class="r">W</th><th class="r">A</th><th>${L('fromTo')}</th>`));
+        `<th>${L('circuit')}</th>${ps.tri ? `<th>${L('phase')}</th>` : ''}${mu ? '<th>Multi</th>' : ''}${dst ? `<th>${L('distro')}</th>` : ''}<th class="r">${L('tiles')}</th><th class="r">W</th><th class="r">A <small>${L('maxAvg')}</small></th><th>${L('load')}</th><th>${L('fromTo')}</th>`));
     }
     if (O.powerAnnex && allCirc.length) {
       const half = Math.ceil(allCirc.length / 2);
-      const tab = (list) => `<table class="c dense2"><thead><tr><th>${L('circuit')}</th>${ps.tri ? `<th>${L('phase')}</th>` : ''}${ps.distros ? `<th>${L('distro')}</th>` : ''}<th>${L('surface')}</th><th class="r">${L('tiles')}</th><th class="r">A</th></tr></thead><tbody>${list.map(({ s, r }) => `<tr><td class="m"><b>C${r.n}</b></td>${ps.tri ? `<td class="m">${r.phase}</td>` : ''}${ps.distros ? `<td class="small">${escHtml(r.outlet)}</td>` : ''}<td class="small">${escHtml(s.name)}</td><td class="m r">${r.tiles}</td><td class="m r">${fmt(r.A, 1)}</td></tr>`).join('')}</tbody></table>`;
+      const tab = (list) => `<table class="c dense2"><thead><tr><th>${L('circuit')}</th>${ps.tri ? `<th>${L('phase')}</th>` : ''}${ps.distros ? `<th>${L('distro')}</th>` : ''}<th>${L('surface')}</th><th class="r">${L('tiles')}</th><th class="r">A</th><th>${L('load')}</th></tr></thead><tbody>${list.map(({ s, r }) => `<tr><td class="m"><b>C${r.n}</b></td>${ps.tri ? `<td class="m">${r.phase}</td>` : ''}${ps.distros ? `<td class="small">${escHtml(r.outlet)}</td>` : ''}<td class="small">${escHtml(s.name)}</td><td class="m r">${r.tiles}</td><td class="m r">${fmt(r.A, 1)}</td>${loadGauge(r)}</tr>`).join('')}</tbody></table>`;
       sections.push(page('annex', L('annexTitle'), `<h2>${L('annexTitle')} <small>${allCirc.length} ${L('circuitsShort')}</small></h2><div class="g2">${tab(allCirc.slice(0, half))}${tab(allCirc.slice(half))}</div>`));
     }
   }
@@ -799,7 +813,8 @@ export function buildPdfHtml(p, images, t, appVersion, opts = null, ctx = {}) {
     .callout.bad { border-left-color: #c8102e; background: #fcf1f2; color: #8a0b20; }
     .phases { display: grid; gap: 4pt; margin: 6pt 0; }
     .ph { display: grid; grid-template-columns: 30pt 1fr 150pt; gap: 8pt; align-items: center; font-size: 8pt; }
-    .ph i { display: block; height: 7pt; background: #e9ebef; border-radius: 2pt; overflow: hidden; } .ph u { display: block; height: 100%; background: #e0a100; }
+    .ph i { display: block; height: 7pt; background: #e9ebef; border-radius: 2pt; overflow: hidden; }
+    td.gauge { white-space: nowrap; } td.gauge i { display: inline-block; vertical-align: middle; width: 34pt; height: 5pt; margin-right: 4pt; background: #e9ebef; border-radius: 2pt; overflow: hidden; } td.gauge u { display: block; height: 100%; background: #2f9e62; } td.gauge.w u { background: #e0a100; } td.gauge.bad u { background: #d23b3b; } .ph u { display: block; height: 100%; background: #e0a100; }
     .ph b { font: 500 7.6pt Menlo, Consolas, monospace; text-align: right; }
     .chip { font-size: 7.4pt; letter-spacing: .5pt; padding: 2pt 6pt; border-radius: 3pt; color: #fff; background: #555; text-transform: uppercase; }
     .chip.data { background: #2f6fe0; } .chip.power { background: #c98a00; } .chip.map { background: #15171a; }
