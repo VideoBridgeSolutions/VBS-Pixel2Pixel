@@ -11,7 +11,7 @@ import { bootHtml, BOOT_CSS } from './js/bootanim.js';
 import { renderCalc, renderPix, toolsLabels } from './tools.js';
 import * as DBS from './dbsync.js';
 
-const VERSION = '0.9.38';
+const VERSION = '0.9.42';
 const $ = (s, el = document) => el.querySelector(s);
 const h = (tag, attrs = {}, ...kids) => {
   const el = document.createElement(tag);
@@ -53,6 +53,50 @@ let lang = (() => { try { return localStorage.getItem('p2pv.lang') || (navigator
 if (!DICT[lang]) lang = 'en';
 Object.assign(DICT.fr, { specs: 'Caractéristiques', linkGo: 'Voir ce câble sur le dessin', sideW: 'Glisser pour élargir le panneau', rowHint: 'Touche une ligne pour voir le câble sur le dessin', pubN: 'Publication n° {n}', animL: 'Câbles animés', animN: '{n} câbles orientés', animOld: 'lien publié avant Pixel2Pixel 1.50.355 : republie-le', animNone: 'aucun câble orienté (ou « Flux » coupé dans l\'app)', animReduce: 'coupé : « Réduire les animations » est activé sur cet appareil', all: 'Tout', more: 'Plus', lists: 'Listes', search: 'Rechercher', searchPh: 'Appareil, câble, port…', srDevs: 'Appareils', srCables: 'Câbles', srOther: 'Autres synoptiques', srNone: 'Aucun résultat', synList: 'Synoptiques', cablesN: '{n} câbles', prevSyn: 'Synoptique précédent', nextSyn: 'Synoptique suivant', revL: 'Révision', devTip: 'Touche un appareil pour voir sa fiche', synTitle: 'Synoptique', synText: 'Schéma de câblage des appareils, zoomable', racksTitle: 'Racks', racksText: '{n} rack(s) · faces avant et arrière', htmlFile: 'ce fichier est une page web, pas un projet. Ouvre le .p2pmap, le .p2pview ou la présentation .html exportée par Pixel2Pixel.', oldFile: 'format inconnu : ouvre un .p2pmap, un .p2pview ou une présentation .html de Pixel2Pixel.' });
 Object.assign(DICT.en, { specs: 'Specifications', linkGo: 'See this cable on the drawing', sideW: 'Drag to widen the panel', rowHint: 'Tap a row to see the cable on the drawing', pubN: 'Publication #{n}', animL: 'Animated cables', animN: '{n} directed cables', animOld: 'link published before Pixel2Pixel 1.50.355: publish it again', animNone: 'no directed cable (or « Flow » off in the app)', animReduce: 'off: « Reduce motion » is on on this device', all: 'All', more: 'More', lists: 'Lists', search: 'Search', searchPh: 'Device, cable, port…', srDevs: 'Devices', srCables: 'Cables', srOther: 'Other synoptics', srNone: 'No result', synList: 'Synoptics', cablesN: '{n} cables', prevSyn: 'Previous synoptic', nextSyn: 'Next synoptic', revL: 'Revision', devTip: 'Tap a device to see its sheet', synTitle: 'Synoptic', synText: 'Device cabling diagram, zoomable', racksTitle: 'Racks', racksText: '{n} rack(s) · front and rear', htmlFile: 'this file is a web page, not a project. Open the .p2pmap, .p2pview or the presentation .html exported by Pixel2Pixel.', oldFile: 'unknown format: open a Pixel2Pixel .p2pmap, .p2pview or presentation .html.' });
+Object.assign(DICT.fr, { mdNewL: 'Nouveau contenu sur « {n} » ({w} × {h})', mdNewLH: 'Un fichier à la taille de ce layout, placé sur les écrans comme le Content Layout', mdMineL: 'Mon contenu · {n}', mdNoZone: 'Ce layout ne tombe sur aucun écran.', mdNoTpl: 'Aucun gabarit dans cette présentation.' });
+Object.assign(DICT.en, { mdNewL: 'New content on “{n}” ({w} × {h})', mdNewLH: 'One file at this layout\'s size, placed on the screens as the Content Layout', mdMineL: 'My content · {n}', mdNoZone: 'This layout does not land on any screen.', mdNoTpl: 'No template in this presentation.' });
+Object.assign(DICT.fr, { mdNewAll: 'Nouveau contenu ({k} layouts, joués ensemble)', mdNewLH: 'Un fichier par layout, à sa taille, placés sur les écrans comme le Content Layout ; les vidéos sont jouées en synchro', crBack: '{n} contenu(s) repris de la dernière ouverture', crFull: 'Fichier non gardé : le stockage du navigateur est plein (il reste utilisable pendant cette session)', mdDel: 'Supprimer ce contenu', mdDelQ: 'Supprimer « {n} » et ses fichiers gardés sur cet ordinateur ?' });
+Object.assign(DICT.en, { mdNewAll: 'New content ({k} layouts, played together)', mdNewLH: 'One file per layout, at its size, placed on the screens as the Content Layout; the videos play in sync', crBack: '{n} content(s) back from the last opening', crFull: 'File not kept: the browser storage is full (it stays usable during this session)', mdDel: 'Delete this content', mdDelQ: 'Delete “{n}” and its files kept on this computer?' });
+Object.assign(DICT.fr, { mdEdit: 'Modifier les médias', mdEditDone: 'Terminé' });
+Object.assign(DICT.en, { mdEdit: 'Edit the media', mdEditDone: 'Done' });
+Object.assign(DICT.fr, { cuesL: 'Cues', cueGo: 'Aller à ce cue (les moteurs partent de leur position actuelle)' });
+Object.assign(DICT.en, { cuesL: 'Cues', cueGo: 'Go to this cue (the motors start from where they are)' });
+Object.assign(DICT.fr, { gdBtn: 'Guide graphiste', gdTitle: 'Guide pour les graphistes', gdLead: 'Cette présentation montre la scène en 3D avec les écrans tels qu\'ils seront installés. Le mapping est verrouillé : vous fabriquez les contenus, Pixel2Pixel les place. Composition : {w} × {h} px.',
+  gdS1: 'Comment ça marche', gdS1a: 'Chaque contenu est une image ou une vidéo à une taille précise ; la régie la découpe ensuite sur les écrans.', gdS1b: 'Regardez la scène sous plusieurs angles (boutons de vues en haut) pour voir où chaque zone tombe réellement.', gdS1c: 'Travaillez toujours à la taille exacte indiquée (la composition fait {w} × {h} px) : pas de mise à l\'échelle, pas de marges ajoutées.',
+  gdS2: 'Télécharger les gabarits', gdDl: 'Télécharger', gdDlAll: 'Tout télécharger', gdMissing: 'Fichier introuvable dans cette présentation.', gdNoFiles: 'Aucun gabarit dans ce fichier : demandez à la régie la compo PSD / After Effects si besoin.',
+  gdK_psd: 'compo Photoshop', gdK_aep: 'projet After Effects', gdK_clpsd: 'Content Layout (Photoshop)',
+  gdN_psd: 'Compo PSD : un calque par écran (ou par groupe d\'écrans), détouré et placé au pixel près au-dessus d\'un fond. Dessinez par-dessus ou masquez avec ces calques, sans les déplacer.',
+  gdN_aep: 'After Effects (2026 et ultérieur) : une composition à la taille, à la cadence et à la durée prévues, avec les calques du PSD. Mettez le .aep et le .psd dans le même dossier avant d\'ouvrir le projet.',
+  gdN_cl: 'Content Layout : un PSD par contenu, à sa taille ; chaque zone est un calque, un calque « guides » (masqué) montre les pertes et le sens. C\'est la taille de fichier à livrer pour ce contenu.',
+  gdS3: 'Contenus attendus', gdC: 'Contenu', gdF: 'Fichier', gdPx: 'Taille (px)', gdS3n: 'Une ligne = un fichier à fabriquer, à cette taille exacte.',
+  gdS4: 'Tester dans la présentation', gdT0: 'Cette présentation est en lecture : regardez les contenus prévus. Pour tester vos propres fichiers, demandez la version « créateurs ».',
+  gdT1: 'Ouvrez le panneau Contenus (en bas) et choisissez un contenu.', gdT2: '« Choisir un fichier » : mettez votre vidéo (MP4 H.264, WebM) ou image (PNG, JPG). Elle reste sur votre ordinateur, rien n\'est envoyé.', gdT3: '« Mire » affiche la mire d\'alignement à la place : vérifiez que les bords et les noms d\'écrans tombent au bon endroit.', gdT4: '« Layout » montre où chaque écran se trouve dans votre fichier. Un avertissement apparaît si le format ne correspond pas.', gdT5: 'Codecs pro (HAP, DXV3, NotchLC) : ouvrez ce fichier HTML dans Pixel2Pixel (gratuit, sans licence) pour les tester.',
+  gdS5: 'Livrer', gdD1: 'Exportez à la taille exacte du contenu, sans bandes ni redimensionnement.', gdD2: 'Codec et cadence : ceux demandés par la régie (sinon ProRes ou H.264 haut débit, à la cadence du projet After Effects).', gdD3: 'Gardez le nom du contenu dans le nom du fichier : la régie le reconnaît tout de suite.' });
+Object.assign(DICT.en, { gdBtn: 'Designer guide', gdTitle: 'Guide for graphic designers', gdLead: 'This presentation shows the stage in 3D with the screens as they will be installed. The mapping is locked: you make the contents, Pixel2Pixel places them. Composition: {w} × {h} px.',
+  gdS1: 'How it works', gdS1a: 'Each content is a picture or a video at a precise size; the operator then cuts it onto the screens.', gdS1b: 'Look at the stage from several angles (view buttons at the top) to see where each area really lands.', gdS1c: 'Always work at the exact size given (the composition is {w} × {h} px): no scaling, no added margins.',
+  gdS2: 'Download the templates', gdDl: 'Download', gdDlAll: 'Download all', gdMissing: 'File not found in this presentation.', gdNoFiles: 'No template in this file: ask the operator for the PSD / After Effects composition if needed.',
+  gdK_psd: 'Photoshop composition', gdK_aep: 'After Effects project', gdK_clpsd: 'Content Layout (Photoshop)',
+  gdN_psd: 'Composition PSD: one layer per screen (or per screen group), cut out and placed to the pixel above a background. Draw over them or use them as masks, without moving them.',
+  gdN_aep: 'After Effects (2026 and later): a composition at the planned size, frame rate and duration, with the PSD layers. Put the .aep and the .psd in the same folder before opening the project.',
+  gdN_cl: 'Content Layout: one PSD per content, at its size; each area is a layer, a hidden « guides » layer shows losses and direction. That is the file size to deliver for that content.',
+  gdS3: 'Expected contents', gdC: 'Content', gdF: 'File', gdPx: 'Size (px)', gdS3n: 'One row = one file to make, at this exact size.',
+  gdS4: 'Test in the presentation', gdT0: 'This presentation is read-only: look at the planned contents. To test your own files, ask for the « creators » version.',
+  gdT1: 'Open the Contents panel (bottom) and pick a content.', gdT2: '« Choose a file »: put your video (MP4 H.264, WebM) or picture (PNG, JPG). It stays on your computer, nothing is sent.', gdT3: '« Chart » shows the alignment chart instead: check that the edges and screen names land in the right place.', gdT4: '« Layout » shows where each screen sits in your file. A warning appears if the aspect ratio does not match.', gdT5: 'Pro codecs (HAP, DXV3, NotchLC): open this HTML file in Pixel2Pixel (free, no licence) to test them.',
+  gdS5: 'Deliver', gdD1: 'Export at the exact content size, without bars or resizing.', gdD2: 'Codec and frame rate: those asked by the operator (otherwise ProRes or high-bitrate H.264, at the After Effects project frame rate).', gdD3: 'Keep the content name in the file name: the operator recognises it at once.' });
+Object.assign(DICT.fr, { gdLead: 'Cette présentation montre la scène en 3D avec les écrans tels qu\'ils seront installés. Le mapping est verrouillé : vous fabriquez les contenus sur les layouts (Content Layout), Pixel2Pixel les place sur les écrans.',
+  gdS1c: 'Chaque layout a sa propre taille : travaillez toujours à cette taille exacte, sans mise à l\'échelle ni marges ajoutées.', gdS3: 'Les layouts', gdL: 'Layout', gdZ: 'Zones', gdS3n: 'Un layout = un fichier à fabriquer, à cette taille exacte ; chaque zone part sur un écran (ou une partie d\'écran).',
+  gdNoFiles: 'Aucun gabarit dans ce fichier : demandez à la régie la version avec les guides PSD / After Effects.',
+  gdN_psd: 'Photoshop : le PSD du layout, à sa taille ; chaque zone est un calque nommé comme l\'écran, un calque « guides » (masqué) montre les pertes et le sens de chaque écran. Dessinez par-dessus, sans déplacer les zones.',
+  gdN_aep: 'After Effects (2026 et ultérieur) : une composition à la taille du layout, à la cadence et à la durée prévues, avec les calques du PSD. Mettez le .aep et le .psd dans le même dossier avant d\'ouvrir le projet.',
+  gdT1: 'Panneau Contenus (en bas à gauche) : « + Nouveau contenu » crée votre contenu, avec un fichier par layout, joués ensemble ; ou choisissez un contenu prévu. Vos contenus et vos fichiers restent dans ce navigateur : ils reviennent à la prochaine ouverture de la présentation.',
+  gdS6: 'Moteurs', gdS6t: 'La barre « Cues » en bas appelle chaque position des moteurs, dans l\'ordre que vous voulez (les moteurs partent de leur position actuelle) ; « Séquence moteurs » enchaîne tous les cues.' });
+Object.assign(DICT.en, { gdLead: 'This presentation shows the stage in 3D with the screens as they will be installed. The mapping is locked: you make the contents on the layouts (Content Layout), Pixel2Pixel places them on the screens.',
+  gdS1c: 'Each layout has its own size: always work at that exact size, without scaling or added margins.', gdS3: 'The layouts', gdL: 'Layout', gdZ: 'Areas', gdS3n: 'One layout = one file to make, at this exact size; each area goes to a screen (or part of a screen).',
+  gdNoFiles: 'No template in this file: ask the operator for the version with the PSD / After Effects guides.',
+  gdN_psd: 'Photoshop: the layout PSD, at its size; each area is a layer named after its screen, a hidden « guides » layer shows the losses and the direction of each screen. Draw over it without moving the areas.',
+  gdN_aep: 'After Effects (2026 and later): a composition at the layout size, at the planned frame rate and duration, with the PSD layers. Put the .aep and the .psd in the same folder before opening the project.',
+  gdT1: 'Contents panel (bottom left): « + New content » creates your content, with one file per layout, played together; or pick a planned content. Your contents and files stay in this browser: they come back the next time you open the presentation.',
+  gdS6: 'Motors', gdS6t: 'The « Cues » bar at the bottom calls each motor position, in any order (the motors start from where they are); « Motor sequence » plays all cues.' });
 const t = (k, v = null) => { const x = (DICT[lang] && DICT[lang][k]) || DICT.en[k] || k; return v ? x.replace(/\{(\w+)\}/g, (m, n) => (n in v ? String(v[n]) : m)) : x; };
 const fmt = (n, d = 0) => (Number(n) || 0).toLocaleString(lang === 'fr' ? 'fr-FR' : 'en-GB', { maximumFractionDigits: d, minimumFractionDigits: d });
 const tileRef = (tl) => (tl ? `C${tl.c + 1}·R${tl.r + 1}` : '—');
@@ -897,8 +941,10 @@ function mediaList(p) {
       layers: c.layers.map((L) => { const u = urls.get(L.id); return { id: L.id, name: L.name, w: L.w, h: L.h, kind: L.kind, tpl: L.tpl || null, tplName: L.tplName || '', url: u ? u.url : L.data ? blobOf(L.data, L.mime) : null, own: !u && !!L.data }; }) }));
   } else {   // 1.50.157: one file per content, placed like the app's test media (composition / one screen)
     const old = urls.size ? [...urls.values()] : (p._media || []).map((m) => ({ ...m, url: blobOf(m.data, m.mime), own: true }));
-    MDA.list = old.filter((m) => m.url).map((m) => ({ id: m.id, name: m.name, note: m.note, map: null, legacy: true, layers: [{ id: m.id, name: m.name, w: 0, h: 0, kind: m.kind, url: m.url, own: !!m.own }] }));
+    MDA.list = old.filter((m) => m.url && m.kind !== 'file' && !String(m.id).startsWith('gfx:')).map((m) =>   // v0.9.39: designers' files are downloads, not contents
+      ({ id: m.id, name: m.name, note: m.note, map: null, legacy: true, layers: [{ id: m.id, name: m.name, w: 0, h: 0, kind: m.kind, url: m.url, own: !!m.own }] }));
   }
+  if (mdCreator()) crRestore(p).catch(() => {});   // v0.9.41: the recipient's contents from the last opening
   return MDA.list;
 }
 function mediaStop() {
@@ -980,6 +1026,7 @@ async function mdReplaceNative(ct, L) {   // inside Pixel2Pixel (creator window)
     if (!loc.mjpeg) { const buf = await C.read(src); loc.url = URL.createObjectURL(new Blob([buf], { type: f.kind === 'video' ? 'video/mp4' : '' })); }
     const prev = MDA.local.get(L.id); if (prev && prev.url) URL.revokeObjectURL(prev.url);
     MDA.local.set(L.id, loc);
+    if (ct.custom) { let blob = null; if (loc.url) { try { blob = await (await fetch(loc.url)).blob(); } catch (_) { /* */ } } crSaveFile(L.id, loc, blob); }
   } catch (e) { MDA.err = t('mdErr') + ' — ' + f.name + ' (' + (e.message || e) + ')'; }
   MDA.prog = null;
   mediaSelect(MDA.list.indexOf(ct));
@@ -990,12 +1037,76 @@ function mdReplace(ct, L) {
   inp.addEventListener('change', () => {
     const f = inp.files && inp.files[0]; if (!f) return;
     const prev = MDA.local.get(L.id); if (prev) URL.revokeObjectURL(prev.url);
-    MDA.local.set(L.id, { url: URL.createObjectURL(f), name: f.name, kind: kindOf(f) });
+    const loc = { url: URL.createObjectURL(f), name: f.name, kind: kindOf(f) };
+    MDA.local.set(L.id, loc);
     mediaSelect(MDA.list.indexOf(ct));
+    if (ct.custom) crSaveFile(L.id, loc, f);   // v0.9.41: kept for the next opening
   });
   inp.click();
 }
-function mdRestore(ct, L) { const prev = MDA.local.get(L.id); if (prev) URL.revokeObjectURL(prev.url); MDA.local.delete(L.id); mediaSelect(MDA.list.indexOf(ct)); }
+function mdRestore(ct, L) { const prev = MDA.local.get(L.id); if (prev) URL.revokeObjectURL(prev.url); MDA.local.delete(L.id); CRS.delFile(L.id); mediaSelect(MDA.list.indexOf(ct)); }
+const layoutMedias = (p) => ((p && p.contents) || []).filter((m) => Array.isArray(m.zones) && m.zones.length && m.w && m.h);
+/** v0.9.41: a new content of the recipient on the Content Layout: one layer (one file) per layout media, each mapped as
+ *  its layout, all in the same content — the videos play in sync, as the project's contents do. */
+function mdNewFromLayouts(lays) {
+  const n = MDA.list.filter((c) => c.custom).length + 1, id = 'mine' + Date.now();
+  const layers = lays.map((md, k) => ({ id: `${id}_l${k}`, name: md.name, w: md.w, h: md.h, kind: 'image', tpl: null, tplName: '', url: null, cl: md.id }));
+  const nc = { id, name: t('mdMine', { n }), note: '', custom: true, map: {}, layers };
+  for (const [sid, z] of Object.entries(M.contentMapOf(S.p, { layers: layers.map((L) => ({ id: L.id, cl: L.cl, w: L.w, h: L.h })), map: {} }))) nc.map[sid] = { layer: z.layer, x: z.x, y: z.y, w: z.w, h: z.h, rot: z.rot || 0, flip: !!z.flip };
+  for (const L of layers) delete L.cl;
+  if (!Object.keys(nc.map).length) { toast(t('mdNoZone'), 'err'); return; }
+  MDA.list.push(nc);
+  for (const L of nc.layers) mdChartSet(nc, L);
+  MDA.edit = nc.id;   // a new content opens on its media to choose
+  mediaSelect(MDA.list.length - 1);
+  crSave();
+}
+/** v0.9.41: delete one of the recipient's contents (and its stored files). */
+function mdDelete(ct) {
+  for (const L of ct.layers) { const loc = MDA.local.get(L.id); if (loc && loc.url && !loc.chart) URL.revokeObjectURL(loc.url); MDA.local.delete(L.id); CRS.delFile(L.id); }
+  const i = MDA.list.indexOf(ct); if (i >= 0) MDA.list.splice(i, 1);
+  mediaSelect(-1); crSave();
+}
+// ------------------------------------------------------------------ v0.9.41: the recipient's contents kept on this computer
+// The presentation is a file: what the creator adds (contents + chosen files) is kept in this browser (IndexedDB), keyed
+// by the presentation, and comes back when the file is opened again. Files are copied in the browser's storage.
+const CRS = (() => {
+  let dbp = null;
+  const open = () => dbp || (dbp = new Promise((res, rej) => { try { const r = indexedDB.open('p2p-creator', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv', { keyPath: 'id' }); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); } catch (e) { rej(e); } }));
+  const tx = async (mode, fn) => { const db = await open(); return new Promise((res, rej) => { const x = db.transaction('kv', mode); const out = fn(x.objectStore('kv')); x.oncomplete = () => res(out && out.result); x.onerror = () => rej(x.error); x.onabort = () => rej(x.error || new Error('abort')); }); };
+  const key = () => { const p = S.p, pr = (p && p._present) || {}; return 'pr:' + [p && (p.id || p.name), pr.title, pr.date].join('|'); };
+  return {
+    key,
+    get: async (id) => { try { return await tx('readonly', (st) => st.get(id)); } catch (_) { return null; } },
+    put: async (rec) => tx('readwrite', (st) => st.put(rec)),
+    delFile: async (lid) => { try { await tx('readwrite', (st) => st.delete(key() + ':f:' + lid)); } catch (_) { /* */ } }
+  };
+})();
+async function crSave() {
+  if (!S.p || !S.p._present) return;
+  const list = MDA.list.filter((c) => c.custom).map((c) => ({ id: c.id, name: c.name, note: c.note, map: c.map, layers: c.layers.map(({ url, own, ...L }) => L) }));
+  try { await CRS.put({ id: CRS.key(), at: Date.now(), list }); } catch (_) { /* private mode: not kept */ }
+}
+async function crSaveFile(lid, loc, blob) {
+  try {
+    const { url, ...meta } = loc;
+    await CRS.put({ id: CRS.key() + ':f:' + lid, meta, blob: blob || null });
+  } catch (e) { toast(t('crFull'), 'err'); }
+}
+async function crRestore(p) {
+  const rec = await CRS.get(CRS.key()); if (!rec || !Array.isArray(rec.list) || !rec.list.length || MDA.p !== p) return;
+  for (const c of rec.list) {
+    if (MDA.list.some((x) => x.id === c.id)) continue;
+    MDA.list.push({ ...c, custom: true, layers: c.layers.map((L) => ({ ...L, url: null })) });
+    for (const L of c.layers) {
+      const f = await CRS.get(CRS.key() + ':f:' + L.id);
+      if (f && (f.blob || (f.meta && f.meta.mjpeg))) MDA.local.set(L.id, { ...f.meta, ...(f.blob ? { url: URL.createObjectURL(f.blob) } : {}) });
+      else mdChartSet(MDA.list[MDA.list.length - 1], L);
+    }
+  }
+  toast(t('crBack', { n: rec.list.length }), 'ok');
+  mediaUi();
+}
 function mdNewFromTemplate(ct) {
   const n = MDA.list.filter((c) => c.custom).length + 1;
   const nc = { id: 'mine' + Date.now(), name: t('mdMine', { n }), note: '', custom: true, map: {}, layers: [] };
@@ -1005,6 +1116,7 @@ function mdNewFromTemplate(ct) {
   MDA.list.push(nc);
   for (const L of nc.layers) mdChartSet(nc, L);   // starts on the alignment charts: the zones show where each file goes
   mediaSelect(MDA.list.length - 1);
+  crSave();
 }
 /**
  * Alignment chart of a media (v1.50.169): at the media's size, every screen's zone drawn (colour, name, size, an arrow to
@@ -1090,7 +1202,9 @@ function mediaPanel() {
 function mediaUi(force = false) {
   const box = MDA.box; if (!box || (!force && !box.isConnected)) return;
   box.innerHTML = '';
-  const item = (i, code, name, note) => h('button', { class: 'mditem' + (MDA.cur === i ? ' on' : ''), onclick: () => mediaSelect(i) },
+  // v0.9.42: a click plays the content (the current one: play / pause), never reopens its media editor
+  const pick = (i) => { if (i >= 0 && i === MDA.cur && MDA.els.size) { if (mdVideos().length) mdPlay(!mdPlaying()); mediaUi(); return; } MDA.edit = null; mediaSelect(i); };
+  const item = (i, code, name, note) => h('button', { class: 'mditem' + (MDA.cur === i ? ' on' : ''), onclick: () => pick(i) },
     h('span', { class: 'mdcode' }, code), h('span', { class: 'mdtxt' }, h('b', {}, name), note ? h('small', {}, note) : null));
   // minimised (v1.50.173): only the header (current content) and the play bar — the 3D stays free
   if (MDA.min === undefined) { try { MDA.min = localStorage.getItem('p2pv.mdmin') === '1'; } catch (_) { MDA.min = false; } }
@@ -1105,7 +1219,8 @@ function mediaUi(force = false) {
   box.append(h('div', { class: 'mdlist' }, item(-1, '—', t('mdNone'), ''), MDA.list.map((c, i) => item(i, c.custom ? '★' : String(i + 1).padStart(2, '0'), c.name, c.note))));
   if (MDA.err) box.append(h('div', { class: 'mderr' }, MDA.err));
   const ct = MDA.list[MDA.cur];
-  if (ct && mdCreator() && ct.custom) {         // media replaceable: the recipient's own content, one file per media (+ its alignment chart)
+  if (ct && mdCreator() && ct.custom && MDA.edit !== ct.id) box.append(h('div', { class: 'mdedit-row' }, h('button', { class: 'btn mdpp', onclick: () => { MDA.edit = ct.id; mediaUi(); } }, '✎ ' + t('mdEdit'))));
+  if (ct && mdCreator() && ct.custom && MDA.edit === ct.id) {         // media replaceable: the recipient's own content, one file per media (+ its alignment chart)
     const rows = h('div', { class: 'mdlayers' });
     for (const L of ct.layers) {
       const loc = MDA.local.get(L.id), e = MDA.els.get(L.id);
@@ -1117,9 +1232,16 @@ function mediaUi(force = false) {
         h('button', { class: 'btn mdpp', title: t('clvH'), onclick: () => mdLayoutView(ct, L) }, t('clvBtn')),
         h('button', { class: 'btn mdpp', onclick: () => mdReplace(ct, L) }, loc && !loc.chart ? t('mdReplace') : t('mdChoose'))));
     }
-    box.append(h('div', { class: 'mdsub' }, t('mdCreator')), rows);
+    box.append(h('div', { class: 'mdsub' }, t('mdCreator')), rows, h('div', { class: 'mdedit-row' },
+      h('button', { class: 'btn mdpp mddel', onclick: () => { if (confirm(t('mdDelQ', { n: ct.name }))) mdDelete(ct); } }, t('mdDel')),
+      h('button', { class: 'btn mdpp', onclick: () => { MDA.edit = null; mediaUi(); } }, t('mdEditDone'))));
   }
-  if (mdCreator() && MDA.list.some((c) => !c.custom)) box.append(h('button', { class: 'btn mdpp mdnew', onclick: () => mdNewFromTemplate(MDA.list.find((c) => !c.custom)) }, '+ ' + t('mdNew')));
+  if (mdCreator()) {   // v0.9.40: a new content on a planned content's template, or on any Content Layout media of the project
+    const tplCt = MDA.list.find((c) => !c.custom && !c.legacy);   // v0.9.42: « same template » removed — new contents are made on the layouts
+    const lays = layoutMedias(S.p);   // v0.9.41: ONE content made of every layout (one file each), played in sync
+    if (lays.length) box.append(h('button', { class: 'btn mdpp mdnew', title: t('mdNewLH'), onclick: () => mdNewFromLayouts(lays) }, '+ ' + t(lays.length > 1 ? 'mdNewAll' : 'mdNewL', { n: lays[0].name, w: lays[0].w, h: lays[0].h, k: lays.length })));
+    if (!tplCt && !layoutMedias(S.p).length) box.append(h('div', { class: 'mdsub' }, t('mdNoTpl')));
+  }
   if (mdVideos().length) box.append(makeTransport({ time: mdTime, duration: mdDuration, playing: () => mdPlaying(), play: mdPlay, seek: mdSeek }));
 }
 /** Screens never placed in 3D get the desktop app's automatic layout (from the composition). */
@@ -1165,29 +1287,97 @@ function renderStage(main) {
     const views = h('div', { class: 'views3d' }, presets.map(([v, l]) => h('button', { class: 'vbtn', onclick: () => stage.goView(v, true, 1600, { arc: true, ease: 'smooth' }) }, l)),
       (p.stage.views || []).map((v) => h('button', { class: 'vbtn saved', onclick: () => stage.goView(v, true, Number.isFinite(+v.dur) ? +v.dur * 1000 : 2000, { arc: true, ease: 'smooth' }) }, v.name)));
     const cues = (p.stage.cues || []);
-    const seqBtn = cues.length && M.motionObjects(p).length ? h('button', { class: 'btn seq', onclick: () => (ST.seq ? stopSeq() : playSeq(seqBtn)) }, '▶ ' + t('playSeq')) : null;
+    // v0.9.40: the cues one by one, in any order (the recipient calls the next look), + the whole sequence
+    const seqBtn = cues.length && M.motionObjects(p).length ? h('button', { class: 'btn seq', onclick: () => (ST.seq && ST.seq.all ? stopSeq() : playSeq(seqBtn)) }, '▶ ' + t('playSeq')) : null;
+    const cueBar = seqBtn ? h('div', { class: 'seqbar cuebar' }, h('span', { class: 'cuelbl' }, t('cuesL')),
+      cues.map((c, i) => h('button', { class: 'btn cue' + (ST.cueAt === i ? ' on' : ''), title: t('cueGo'), onclick: (e) => goCue(i, e.currentTarget) }, c.name || `Cue ${i + 1}`)),
+      cues.length > 1 ? seqBtn : null) : null;
     const fsBtn = h('button', { class: 'ic', title: t('full'), onclick: () => { const on = !document.body.classList.contains('fs'); document.body.classList.toggle('fs', on); fsBtn.innerHTML = on ? ICON_SHRINK : ICON_EXPAND; } });
     fsBtn.innerHTML = document.body.classList.contains('fs') ? ICON_SHRINK : ICON_EXPAND;
-    box.append(...[views, h('div', { class: 'zoombtns' }, fsBtn), seqBtn ? h('div', { class: 'seqbar' }, seqBtn) : null, mediaPanel()].filter(Boolean));
+    // v0.9.39: FR / EN on the 3D view too (the header is hidden in full screen), and the designers' guide
+    const langBtn = h('button', { class: 'ic lng', title: lang === 'fr' ? 'English' : 'Français', onclick: () => setLang(lang === 'fr' ? 'en' : 'fr') }, lang === 'fr' ? 'EN' : 'FR');
+    const guideBtn = gfxGuideAvailable(p) ? h('button', { class: 'btn gdbtn', onclick: () => openGfxGuide(p) }, '? ' + t('gdBtn')) : null;
+    box.append(...[views, h('div', { class: 'zoombtns' }, langBtn, fsBtn), guideBtn ? h('div', { class: 'gdbar' }, guideBtn) : null, cueBar, mediaPanel()].filter(Boolean));
   }).catch((e) => { console.warn(e); box.innerHTML = ''; box.append(h('div', { class: 'loading3d err' }, t('err3d') + ' — ' + (e.message || e))); });
+}
+// ------------------------------------------------------------------ v0.9.39: guide for the graphic designers (creators' presentation)
+// Explains how to make the contents (sizes, templates, test, delivery) and gives the PSD / After Effects files embedded
+// in the presentation by Pixel2Pixel (_present.gfx → files in __P2P_MEDIA, ids gfx:*).
+function setLang(l) { lang = l; try { localStorage.setItem('p2pv.lang', lang); } catch (_) { /* private mode */ } render(); const g = document.querySelector('.gdov'); if (g && S.p) { g.remove(); openGfxGuide(S.p); } }
+const gfxFiles = (p) => ((p && p._present && Array.isArray(p._present.gfx)) ? p._present.gfx : []);
+const gfxGuideAvailable = (p) => !!(p && p._present && (gfxFiles(p).length || p._present.creator || layoutMedias(p).length || (Array.isArray(p._contents) && p._contents.length)));
+function gfxUrl(id) { const m = (Array.isArray(globalThis.__P2P_MEDIA) ? globalThis.__P2P_MEDIA : []).concat(S.p && S.p._mediaUrls || []).find((x) => x.id === id); return m ? m.url : ''; }
+function gfxDownload(f) {
+  const url = gfxUrl(f.id); if (!url) { toast(t('gdMissing'), 'err'); return; }
+  const a = h('a', { href: url, download: f.file }); document.body.append(a); a.click(); a.remove();
+}
+function openGfxGuide(p) {
+  document.querySelectorAll('.gdov').forEach((x) => x.remove());
+  const files = gfxFiles(p), creator = !!(p._present && p._present.creator), lays = layoutMedias(p);
+  const sec = (title, ...kids) => h('section', { class: 'gdsec' }, h('h3', {}, title), ...kids);
+  const li = (...k) => h('li', {}, ...k);
+  // one row per layout: its PSD and its After Effects project
+  const byLay = new Map();
+  for (const f of files) { const k = f.layout || f.id; if (!byLay.has(k)) byLay.set(k, { name: f.name, w: f.w, h: f.h, list: [] }); byLay.get(k).list.push(f); }
+  const layRow = (g) => h('div', { class: 'gdfile' },
+    h('span', { class: 'gdkind' }, 'L'),
+    h('span', { class: 'gdtxt' }, h('b', {}, g.name), h('small', {}, `${g.w} × ${g.h} px` + g.list.map((f) => ` · ${f.kind === 'aep' ? 'AE' : 'PSD'} ${fmt(f.mb || 0, 1)} ${lang === 'fr' ? 'Mo' : 'MB'}`).join(''))),
+    ...g.list.map((f) => h('button', { class: 'btn' + (f.kind === 'aep' ? ' ae' : ''), title: f.file, onclick: () => gfxDownload(f) }, f.kind === 'aep' ? 'After Effects' : 'Photoshop')));
+  const all = files.length > 1 ? h('button', { class: 'btn ghost', onclick: () => files.forEach((f, i) => setTimeout(() => gfxDownload(f), i * 400)) }, t('gdDlAll')) : null;
+  const layTab = lays.length ? h('table', { class: 'gdtab' }, h('thead', {}, h('tr', {}, h('th', {}, t('gdL')), h('th', { class: 'num' }, t('gdPx')), h('th', { class: 'num' }, t('gdZ')))),
+    h('tbody', {}, lays.map((m) => h('tr', {}, h('td', {}, m.name), h('td', { class: 'num' }, `${m.w} × ${m.h}`), h('td', { class: 'num' }, String(m.zones.length)))))) : null;
+  const n = (k) => String(k);
+  let i = 1;
+  const body = h('div', { class: 'gdbody' },
+    h('p', { class: 'gdlead' }, t('gdLead')),
+    sec(n(i++) + ' · ' + t('gdS1'), h('ul', {}, li(t('gdS1a')), li(t('gdS1b')), li(t('gdS1c')))),
+    layTab ? sec(n(i++) + ' · ' + t('gdS3'), layTab, h('p', { class: 'note' }, t('gdS3n'))) : null,
+    sec(n(i++) + ' · ' + t('gdS2'), byLay.size ? h('div', { class: 'gdfiles' }, [...byLay.values()].map(layRow)) : h('p', { class: 'note' }, t('gdNoFiles')), all,
+      byLay.size ? h('ul', { class: 'gdnotes' }, li(t('gdN_psd')), files.some((f) => f.kind === 'aep') ? li(t('gdN_aep')) : null) : null),
+    sec(n(i++) + ' · ' + t('gdS4'), creator ? h('ol', {}, li(t('gdT1')), li(t('gdT2')), li(t('gdT3')), li(t('gdT4')), li(t('gdT5'))) : h('p', {}, t('gdT0'))),
+    (p.stage.cues || []).length ? sec(n(i++) + ' · ' + t('gdS6'), h('p', {}, t('gdS6t'))) : null,
+    sec(n(i++) + ' · ' + t('gdS5'), h('ul', {}, li(t('gdD1')), li(t('gdD2')), li(t('gdD3')))));
+  const ov = h('div', { class: 'gdov', onclick: (e) => { if (e.target === ov) ov.remove(); } },
+    h('div', { class: 'gdbox' },
+      h('div', { class: 'gdhead' }, h('b', {}, t('gdTitle')),
+        h('div', { class: 'seg gdlang' }, ['fr', 'en'].map((l) => h('button', { class: lang === l ? 'on' : '', onclick: () => setLang(l) }, l.toUpperCase()))),
+        h('button', { class: 'ic', 'aria-label': 'close', onclick: () => ov.remove() }, '✕')),
+      body));
+  document.body.append(ov);
 }
 /** Motor cue list played as in the desktop app: each cue from the reached position, motor speeds respected, S-curve. */
 function stopSeq() { if (ST.seq) ST.seq.stop = true; }
-async function playSeq(btn) {
-  const p = S.p, stage = ST.stage; if (!stage) return;
-  const cues = p.stage.cues || []; if (!cues.length) return;
-  const run = ST.seq = { stop: false };
-  if (btn) btn.textContent = '■ ' + t('stopSeq');
-  const tween = (target, fade) => new Promise((res) => {
+/** v0.9.40: one cue, from where the motors are now (another cue or the sequence running stops first). */
+async function goCue(i, btn) {
+  const p = S.p, stage = ST.stage, c = (p.stage.cues || [])[i]; if (!stage || !c) return;
+  stopSeq(); await new Promise((r) => setTimeout(r, 40));
+  const run = ST.seq = { stop: false, all: false };
+  ST.cueAt = i;
+  document.querySelectorAll('.cuebar .cue').forEach((b, k) => { b.classList.toggle('on', k === i); b.classList.toggle('run', k === i); });
+  await seqTween(run, c.pos || {}, +c.fade || 0);
+  if (btn && btn.isConnected) btn.classList.remove('run');
+  if (ST.seq === run) ST.seq = null;
+}
+function seqTween(run, target, fade) {
+  const p = S.p, stage = ST.stage;
+  return new Promise((res) => {
     const T = M.motionTravel(p, target, fade), tracks = [];
     for (const o of M.motionObjects(p)) { const tg = target[o.key]; if (!tg) continue; for (const a of o.axes) { if (!(a.axis in tg)) continue; const lo = Math.min(+a.min || 0, +a.max || 0), hi = Math.max(+a.min || 0, +a.max || 0); tracks.push({ h: o.holder, k: a.axis, a: +o.holder[a.axis] || 0, b: Math.min(hi, Math.max(lo, +tg[a.axis] || 0)) }); } }
     const t0 = performance.now();
     const step = () => { const u = T > 0 ? (performance.now() - t0) / (T * 1000) : 1; const e = M.motionEase(u); for (const tr of tracks) tr.h[tr.k] = tr.a + (tr.b - tr.a) * e; stage.syncTransforms(); if (u >= 1 || run.stop) res(); else requestAnimationFrame(step); };
     step();
   });
+}
+async function playSeq(btn) {
+  const p = S.p, stage = ST.stage; if (!stage) return;
+  const cues = p.stage.cues || []; if (!cues.length) return;
+  stopSeq(); await new Promise((r) => setTimeout(r, 40));
+  const run = ST.seq = { stop: false, all: true };
+  if (btn) btn.textContent = '■ ' + t('stopSeq');
+  const tween = (target, fade) => seqTween(run, target, fade);
   const sleep = (ms) => new Promise((r) => { const t0 = performance.now(); const tick = () => (run.stop || performance.now() - t0 >= ms ? r() : setTimeout(tick, 30)); tick(); });
   do {
-    for (const c of cues) { if (run.stop) break; await tween(c.pos || {}, +c.fade || 0); if (run.stop) break; await sleep((+c.wait || 0) * 1000); }
+    for (const [i, c] of cues.entries()) { if (run.stop) break; ST.cueAt = i; document.querySelectorAll('.cuebar .cue').forEach((b, k) => b.classList.toggle('on', k === i)); await tween(c.pos || {}, +c.fade || 0); if (run.stop) break; await sleep((+c.wait || 0) * 1000); }
   } while (!run.stop && p.stage.motionLoop);
   if (ST.seq === run) ST.seq = null;
   if (btn && btn.isConnected) btn.textContent = '▶ ' + t('playSeq');

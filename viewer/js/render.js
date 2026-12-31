@@ -24,6 +24,31 @@ import { drawFx, FX_TYPES, FX_EGGS, FX_SCREEN_ONLY } from './animfx.js';
 const MAX_AREA = 120e6;
 
 /** Piece of a screen split by « Séparer en écran indépendant »: the test pattern continues over the original screen. */
+// ---------- v1.60.1: Éducation licence — every exported or live picture carries a watermark (never the editing views)
+let WM_TEXT = '';
+export function setWatermark(text) { WM_TEXT = text ? String(text) : ''; }
+export const watermarkText = () => WM_TEXT;
+/** Tiled diagonal mention over a w × h picture (pixels of the context's current transform). */
+export function drawWatermark(ctx, w, h, text = WM_TEXT) {
+  if (!text || !(w > 0 && h > 0)) return;
+  ctx.save();
+  const fs = Math.max(12, Math.round(Math.min(w, h) / 16));
+  ctx.font = `700 ${fs}px system-ui, -apple-system, "Segoe UI", sans-serif`;
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  const tw = ctx.measureText(text).width + fs * 3, step = fs * 4.2;
+  ctx.translate(w / 2, h / 2); ctx.rotate(-Math.PI / 7);
+  const R = Math.hypot(w, h) / 2 + tw;
+  ctx.lineWidth = Math.max(1, fs / 10); ctx.strokeStyle = 'rgba(0,0,0,0.22)'; ctx.fillStyle = 'rgba(255,255,255,0.24)';
+  let row = 0;
+  for (let y = -R; y <= R; y += step, row++) for (let x = -R + (row % 2) * tw / 2; x <= R; x += tw) { ctx.strokeText(text, x, y); ctx.fillText(text, x, y); }
+  ctx.restore();
+  ctx.save();                                                     // and once, plainly, in a corner
+  const f2 = Math.max(11, Math.round(fs * 0.55)); ctx.font = `700 ${f2}px system-ui, sans-serif`;
+  const t2 = ctx.measureText(text).width;
+  ctx.fillStyle = 'rgba(0,0,0,0.62)'; ctx.fillRect(w - t2 - f2 * 1.4, h - f2 * 2, t2 + f2 * 1.4, f2 * 2);
+  ctx.fillStyle = '#fff'; ctx.textBaseline = 'middle'; ctx.fillText(text, w - t2 - f2 * 0.7, h - f2);
+  ctx.restore();
+}
 export function jointOf(s, p) {
   const j = s && s.joint;
   if (!j || j.on === false || !(j.w > 0) || !(j.h > 0)) return null;

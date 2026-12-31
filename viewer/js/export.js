@@ -1,3 +1,10 @@
+import { drawWatermark, watermarkText } from './render.js';
+/** v1.60.1: Éducation licence — the mention on every page of a printed document (fixed: repeated by the print engine). */
+export function eduWmHtml() {
+  const t = watermarkText(); if (!t) return '';
+  const e = t.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  return `<div id="p2p-edu-wm" style="position:fixed;inset:0;z-index:9999;pointer-events:none;display:flex;align-items:center;justify-content:center;overflow:hidden"><div style="transform:rotate(-28deg);font:700 34pt system-ui,sans-serif;color:rgba(120,120,120,.16);white-space:nowrap;text-align:center;line-height:2.4">${e}<br>${e}<br>${e}</div></div><div style="position:fixed;right:6mm;bottom:4mm;z-index:9999;font:600 7pt system-ui,sans-serif;color:#555">${e}</div>`;
+}
 // Pixel2Pixel — exports: PNG, MP4 (WebCodecs H.264 + mp4-muxer), PDF tech sheet (HTML → printToPDF)
 import { Muxer, ArrayBufferTarget } from '../vendor/mp4-muxer.mjs';
 import {
@@ -43,10 +50,18 @@ export function renderView(R, p, view, { time = 0, anim = false, canvas = null, 
   // live + mediaOnly (v1.50.307): a programme of the Diffusion window, its media only (no pattern, labels, footer)
   if (view === 'comp') R.drawComposition(ctx, pp, { time, live, mediaOnly, smooth: mediaOnly });
   else R.drawOutput(ctx, pp, getOutput(p, view), { time, live, mediaOnly, smooth: mediaOnly });
+  if (watermarkText()) { ctx.setTransform(1, 0, 0, 1, 0, 0); drawWatermark(ctx, w, h); }
+  c.__wm = !!watermarkText();   // v1.60.1: Éducation licence
   return c;
 }
 
-export function canvasBytes(canvas, type = 'image/png', quality) {
+export function canvasBytes(canvas, type = 'image/png', quality, opt = {}) {
+  // v1.60.2: licence Éducation — toute image exportée porte le filigrane (une fois : les canevas déjà marqués, __wm, et les
+  // QR codes, opt.raw, sont laissés tels quels)
+  if (watermarkText() && !canvas.__wm && !opt.raw && canvas.width && canvas.height) {
+    const c = document.createElement('canvas'); c.width = canvas.width; c.height = canvas.height;
+    const g = c.getContext('2d'); g.drawImage(canvas, 0, 0); drawWatermark(g, c.width, c.height); canvas = c;
+  }
   return new Promise((resolve, reject) => {
     canvas.toBlob(async (b) => {
       if (!b) return reject(new Error('toBlob failed'));
@@ -836,7 +851,7 @@ export function buildPdfHtml(p, images, t, appVersion, opts = null, ctx = {}) {
     .pg.free.fp-full .fimg img { max-height: 170mm; margin-top: 0; }
     .pg.free.fp-cover { display: flex; align-items: center; justify-content: center; } .pg.free.fp-cover img { max-width: 100%; max-height: ${r2c(pageArea(LY, t)[1] - 2)}mm; object-fit: contain; display: block; }
     .cartprev { margin-top: 6mm; border-top: 1px dashed #bbb; padding-top: 2mm; }
-  </style></head><body>${ctx.body ?? sections.join('')}</body></html>`;
+  </style></head><body>${eduWmHtml()}${ctx.body ?? sections.join('')}</body></html>`;
 }
 
 export async function viewThumbDataUrl(R, p, view, maxW = 2200, style = null) {
